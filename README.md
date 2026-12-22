@@ -1,7 +1,10 @@
 <div align="center">
 
-# 💎 FinanceOS — Enterprise Expense Tracker & Wealth Manager
-### Next-Generation Full-Stack Financial Operating System Built with React 19, Django 5 REST Framework, Supabase PostgreSQL, Prisma ORM & Progressive Web App (PWA)
+# FinanceOS
+
+Track income, expenses and transfers between accounts. The React 19 frontend calls a Django REST API backed by PostgreSQL through Prisma.
+
+[Contributor guide](CONTRIBUTING.md) · [Release checklist](docs/release-checklist.md)
 
 [![Live Frontend](https://img.shields.io/badge/Live_Demo-Vercel_App-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://expensive-tracker-chi-three.vercel.app/)
 [![Backend API](https://img.shields.io/badge/Backend_API-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://expensive-track-ten.vercel.app/)
@@ -189,47 +192,45 @@ FinanceOS is a full **Progressive Web App (PWA)** that can be installed directly
 
 ## 🚀 Local Development Setup
 
-### 📌 Prerequisites
-* **Node.js**: v20.x or higher
-* **Python**: 3.11 or higher
-* **Git**: Installed and configured
-
----
-
-### 1️⃣ Step 1: Clone Repository
-
-```bash
-git clone https://github.com/Rajan-Prasaila-Yadav/expensive-tracker.git
-cd expensive-tracker
-```
-
----
-
-### 2️⃣ Step 2: Start Django REST Backend
+Use Python 3.11, Node.js 22.13 or newer, Git and an empty disposable PostgreSQL database. These PowerShell commands use a local environment. Keep credentials out of source control.
 
 ```powershell
-# In project root:
-$env:PYTHONUTF8 = "1"
-.\backend\venv\Scripts\python backend/manage.py runserver 0.0.0.0:8000
+git clone https://github.com/Rajan-Prasaila-Yadav/expensive-tracker.git
+cd expensive-tracker/backend
+py -3.11 -m venv .venv
+$env:Path = "$PWD\.venv\Scripts;$env:Path"
+python -m pip install -r requirements.txt
+$env:SECRET_KEY = python -c "import secrets; print(secrets.token_urlsafe(48))"
+$env:DATABASE_URL = "postgresql://USER:PASSWORD@localhost:5432/financeos_dev"
 ```
-> 💡 Check health at: `http://127.0.0.1:8000/`
 
----
+Replace the connection string with your local database details before continuing. The schema push changes the selected database. Never point it at a shared or production database.
 
-### 3️⃣ Step 3: Start React 19 Frontend
+```powershell
+python -m prisma generate
+python -m prisma db push
+python manage.py migrate
+python manage.py test apps.transactions.test_listing
+python manage.py runserver 127.0.0.1:8000
+```
 
-Open a second terminal window:
+Check the database status at http://127.0.0.1:8000/health/. In a second terminal from the repository root run
 
 ```powershell
 cd frontend
-npm install
-npm run dev
+npm ci
+npm test
+npm run build
+npm run dev -- --host 127.0.0.1
 ```
-> 🌐 Access locally at: `http://localhost:5173/`
+
+Open http://127.0.0.1:5173. Leave VITE_API_URL unset for local development so Vite proxies /api to Django. Use fictional data.
 
 ---
 
 ## 🌐 Complete Deployment Guide (Railway + Vercel)
+
+**Before deploying** — The current Django settings allow all hosts and origins. Restrict both in backend/config/settings.py, disable debug mode and supply unique secrets before handling real records. The health endpoint also returns diagnostic details. Limit public responses to service status.
 
 ```mermaid
 graph LR
@@ -242,7 +243,7 @@ graph LR
 
 ### 🐍 Part 1: Deploy Django Backend to Railway
 
-#### Run from: `C:\Users\rajan\Desktop\Expenses Tracker\backend`
+Working directory — `backend/`
 
 1. Go to **[https://railway.app](https://railway.app)** and click **`+ New Project` ➔ `Deploy from GitHub repo`**.
 2. Select repository: **`Rajan-Prasaila-Yadav/expensive-tracker`**.
@@ -256,8 +257,6 @@ graph LR
    DATABASE_URL=postgresql://postgres:[PASSWORD]@[HOST]:5432/postgres?sslmode=require
    DJANGO_SECRET_KEY=your-super-secret-django-key-here
    DEBUG=False
-   ALLOWED_HOSTS=.railway.app,.vercel.app,localhost,127.0.0.1
-   CORS_ALLOWED_ORIGINS=https://expensive-tracker-chi-three.vercel.app,http://localhost:5173
    PYTHON_VERSION=3.11
    ```
 6. In **Settings ➔ Networking**: Click **`Generate Domain`** (Port: `8080`).
@@ -267,7 +266,7 @@ graph LR
 
 ### ⚛️ Part 2: Deploy React Frontend to Vercel
 
-#### Run from: `C:\Users\rajan\Desktop\Expenses Tracker\frontend`
+Working directory — `frontend/`
 
 1. Go to **[https://vercel.com](https://vercel.com)** and click **`Add New…` ➔ `Project`**.
 2. Import **`Rajan-Prasaila-Yadav/expensive-tracker`**.
@@ -292,8 +291,6 @@ graph LR
 | `DATABASE_URL` | ✅ | Supabase PostgreSQL URI with SSL mode | `postgresql://postgres:pwd@host:5432/postgres?sslmode=require` |
 | `DJANGO_SECRET_KEY` | ✅ | Cryptographic signing key for Django | `django-insecure-prod-key-xyz...` |
 | `DEBUG` | ✅ | Disable verbose error pages in production | `False` |
-| `ALLOWED_HOSTS` | ✅ | Allowed HTTP host headers | `.railway.app,.vercel.app,localhost,127.0.0.1` |
-| `CORS_ALLOWED_ORIGINS` | ✅ | Allowed frontend origins | `https://expensive-tracker-chi-three.vercel.app,http://localhost:5173` |
 
 ### Frontend Configuration (`frontend/.env` or Vercel Variables)
 | Variable | Required | Description | Example |
@@ -306,10 +303,7 @@ graph LR
 
 ## 🛡️ Security, RBAC & Audit Trail
 
-* **JWT Bearer Authentication**: Every API request is verified against authenticated Supabase JWT tokens.
-* **Automated Audit Trail**: Captures user agent, OS, browser, IP address, exact action performed, timestamp, and target entity for every mutation.
-* **Row-Level User Isolation**: SQL queries and Prisma filters enforce strict `userId` boundaries so no user can access or modify another user's financial ledger.
-* **Zero-Sum Transaction Integrity**: Internal transfers strictly balance debits and credits between source and destination payment accounts.
+The transaction list uses the authenticated user ID to filter Prisma queries. The listing tests cover anonymous requests, account filtering and sorting with a mocked database. Review other endpoints separately before using real financial data.
 
 ---
 
@@ -317,7 +311,7 @@ graph LR
 
 Contributions, feature requests, and issues are welcome! Feel free to check the [Issues page](https://github.com/Rajan-Prasaila-Yadav/expensive-tracker/issues).
 
-Distributed under the **MIT License**. See `LICENSE` for more information.
+Distributed under the **MIT License**. See [LICENSE](LICENSE) for more information.
 
 <div align="center">
   <br/>
