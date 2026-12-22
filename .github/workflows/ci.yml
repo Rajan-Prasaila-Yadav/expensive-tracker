@@ -7,12 +7,22 @@ permissions:
   contents: read
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run:
         working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: --health-cmd="pg_isready -U ci" --health-interval=5s --health-timeout=5s --health-retries=10
     env:
+      ALLOWED_HOSTS: testserver,localhost,127.0.0.1
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
     steps:
       - uses: actions/checkout@v4
@@ -22,8 +32,33 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt
-      - run: python -m prisma generate
-      - run: python manage.py test apps.transactions.test_listing
+      - run: echo "SECRET_KEY=$(openssl rand -hex 48)" >> "$GITHUB_ENV"
+      - run: python -m prisma generate --schema=prisma/schema.prisma
+      - run: python -m prisma db push --schema=prisma/schema.prisma --skip-generate
+      - run: python manage.py test apps.transactions.test_listing apps.transactions.test_postgres
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build local browser test target
+        env:
+          VITE_API_URL: http://127.0.0.1:8000/api
+        run: |
+          npm --prefix ../frontend ci
+          npm --prefix ../frontend run build
+          python -m pip install playwright==1.55.0
+          python -m playwright install --with-deps chromium
+      - name: Test signup, login, ledger and account separation in Chromium
+        env:
+          CORS_ALLOWED_ORIGINS: http://127.0.0.1:4173
+        run: |
+          python manage.py runserver 127.0.0.1:8000 --noreload &
+          api=$!
+          npm --prefix ../frontend run preview -- --host 127.0.0.1 --port 4173 --strictPort &
+          web=$!
+          trap 'kill "$api" "$web" || true' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/health/
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:4173/ >/dev/null
+          python browser_smoke.py
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 10

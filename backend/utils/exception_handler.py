@@ -15,9 +15,5 @@ def custom_exception_handler(exc, context):
     if response is None:
         tb = traceback.format_exc()
         logger.error("Unhandled Exception: %s\n%s", str(exc), tb)
-        return Response({
-            "error": f"Server processing error: {str(exc)}",
-            "detail": str(exc),
-            "exception_type": type(exc).__name__,
-        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({"error": "Server processing error."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     return response

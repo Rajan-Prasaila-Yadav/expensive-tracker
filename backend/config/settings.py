@@ -17,9 +17,17 @@ if os.path.isfile(_env_path):
                 if _key and _key not in os.environ:
                     os.environ[_key] = _val
 
-SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-expenses-tracker-default-key-2026')
-DEBUG = os.getenv('DEBUG', 'True') == 'True'
-ALLOWED_HOSTS = ['*']
+SECRET_KEY = os.environ['SECRET_KEY']
+DEBUG = os.getenv('DEBUG', 'False').lower() == 'true'
+
+
+def csv_setting(name, default):
+    return [item.strip() for item in os.getenv(name, default).split(',') if item.strip()]
+
+
+ALLOWED_HOSTS = csv_setting('ALLOWED_HOSTS', 'localhost,127.0.0.1,[::1]')
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -128,13 +136,13 @@ SIMPLE_JWT = {
     'REFRESH_TOKEN_LIFETIME': timedelta(days=90),
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True,
-    'SIGNING_KEY': os.getenv('JWT_SECRET_KEY', SECRET_KEY),
+    'SIGNING_KEY': os.getenv('JWT_SECRET_KEY') or SECRET_KEY,
     'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
-# CORS Configuration — Fully open for all devices and frontend environments
-CORS_ALLOW_ALL_ORIGINS = True
-CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOWED_ORIGINS = csv_setting('CORS_ALLOWED_ORIGINS', '')
+CORS_ALLOW_CREDENTIALS = False
 
 # Allow all common headers for cross-origin requests
 CORS_ALLOW_HEADERS = [

@@ -1,13 +1,9 @@
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { DefaultProviders } from "./components/providers/default.tsx";
 import { ProtectedRoute, PublicOnlyRoute } from "./components/protected-route.tsx";
-import AuthCallback from "./pages/auth/Callback.tsx";
 import NotFound from "./pages/NotFound.tsx";
 import SignIn from "./pages/auth/SignIn.tsx";
 import SignUp from "./pages/auth/SignUp.tsx";
-import ForgotPassword from "./pages/auth/ForgotPassword.tsx";
-import ResetPassword from "./pages/auth/ResetPassword.tsx";
-import VerifyOTP from "./pages/auth/VerifyOTP.tsx";
 import HomePage from "./pages/home/page.tsx";
 import TransactionsPage from "./pages/transactions/page.tsx";
 import IncomePage from "./pages/income/page.tsx";
@@ -30,10 +26,10 @@ export default function App() {
           {/* Public Auth Routes (Redirect to / if already logged in) */}
           <Route path="/sign-in" element={<PublicOnlyRoute><SignIn /></PublicOnlyRoute>} />
           <Route path="/sign-up" element={<PublicOnlyRoute><SignUp /></PublicOnlyRoute>} />
-          <Route path="/forgot-password" element={<PublicOnlyRoute><ForgotPassword /></PublicOnlyRoute>} />
-          <Route path="/reset-password" element={<PublicOnlyRoute><ResetPassword /></PublicOnlyRoute>} />
-          <Route path="/verify-otp" element={<PublicOnlyRoute><VerifyOTP /></PublicOnlyRoute>} />
-          <Route path="/auth/callback" element={<AuthCallback />} />
+          <Route path="/forgot-password" element={<Navigate to="/sign-in" replace />} />
+          <Route path="/reset-password" element={<Navigate to="/sign-in" replace />} />
+          <Route path="/verify-otp" element={<Navigate to="/sign-in" replace />} />
+          <Route path="/auth/callback" element={<Navigate to="/sign-in" replace />} />
 
           {/* Protected App Routes (Redirect to /sign-in if not authenticated) */}
           <Route path="/" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
