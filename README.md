@@ -207,8 +207,8 @@ $env:DATABASE_URL = "postgresql://USER:PASSWORD@localhost:5432/financeos_dev"
 Replace the connection string with your local database details before continuing. The schema push changes the selected database. Never point it at a shared or production database.
 
 ```powershell
-python -m prisma generate
-python -m prisma db push
+python -m prisma generate --schema=prisma/schema.prisma
+python -m prisma db push --schema=prisma/schema.prisma
 python manage.py migrate
 python manage.py test apps.transactions.test_listing
 python manage.py runserver 127.0.0.1:8000
@@ -230,7 +230,9 @@ Open http://127.0.0.1:5173. Leave VITE_API_URL unset for local development so Vi
 
 ## 🌐 Complete Deployment Guide (Railway + Vercel)
 
-**Before deploying** — The current Django settings allow all hosts and origins. Restrict both in backend/config/settings.py, disable debug mode and supply unique secrets before handling real records. The health endpoint also returns diagnostic details. Limit public responses to service status.
+**Before deploying** — Email and password sign-in is available. Google sign-in and password recovery are temporarily unavailable. Confirm that users have another way to sign in before rollout.
+
+Configure the backend environment before switching traffic. Generate fresh independent SECRET_KEY and JWT_SECRET_KEY values and store them in the hosting provider's secret manager. Rotation signs users out. Set ALLOWED_HOSTS to comma-separated API hostnames without schemes and CORS_ALLOWED_ORIGINS to exact frontend origins including schemes. Keep DEBUG disabled. Confirm /health/ returns HTTP 200 before routing traffic.
 
 ```mermaid
 graph LR
@@ -255,7 +257,10 @@ Working directory — `backend/`
 5. In **Variables**, add:
    ```env
    DATABASE_URL=postgresql://postgres:[PASSWORD]@[HOST]:5432/postgres?sslmode=require
-   DJANGO_SECRET_KEY=your-super-secret-django-key-here
+   SECRET_KEY=<generated-secret>
+   JWT_SECRET_KEY=<independent-generated-secret>
+   ALLOWED_HOSTS=api.example.org
+   CORS_ALLOWED_ORIGINS=https://app.example.org
    DEBUG=False
    PYTHON_VERSION=3.11
    ```
@@ -289,7 +294,7 @@ Working directory — `frontend/`
 | Variable | Required | Description | Example |
 | :--- | :---: | :--- | :--- |
 | `DATABASE_URL` | ✅ | Supabase PostgreSQL URI with SSL mode | `postgresql://postgres:pwd@host:5432/postgres?sslmode=require` |
-| `DJANGO_SECRET_KEY` | ✅ | Cryptographic signing key for Django | `django-insecure-prod-key-xyz...` |
+| `SECRET_KEY` | ✅ | Cryptographic signing key for Django | `django-insecure-prod-key-xyz...` |
 | `DEBUG` | ✅ | Disable verbose error pages in production | `False` |
 
 ### Frontend Configuration (`frontend/.env` or Vercel Variables)

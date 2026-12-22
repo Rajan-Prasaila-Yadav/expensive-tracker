@@ -12,7 +12,17 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports: ["5432:5432"]
+        options: --health-cmd="pg_isready -U ci" --health-interval=5s --health-timeout=5s --health-retries=10
     env:
+      ALLOWED_HOSTS: testserver,localhost,127.0.0.1
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
     steps:
       - uses: actions/checkout@v4
@@ -22,8 +32,10 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt
-      - run: python -m prisma generate
-      - run: python manage.py test apps.transactions.test_listing
+      - run: echo "SECRET_KEY=$(openssl rand -hex 48)" >> "$GITHUB_ENV"
+      - run: python -m prisma generate --schema=prisma/schema.prisma
+      - run: python -m prisma db push --schema=prisma/schema.prisma --skip-generate
+      - run: python manage.py test apps.transactions.test_listing apps.transactions.test_postgres
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -1,9 +1,5 @@
-import os
-import random
 import bcrypt
-from datetime import datetime, timedelta
-from django.core.mail import send_mail
-from django.conf import settings
+from datetime import datetime
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -11,9 +7,6 @@ from rest_framework.permissions import AllowAny
 from rest_framework_simplejwt.tokens import RefreshToken
 from utils.prisma_client import get_prisma
 from utils.auth_helper import get_authenticated_user_id
-
-# In-memory OTP Store for Password Resets: { email: { 'code': '123456', 'expires_at': datetime } }
-OTP_STORE = {}
 
 def hash_password(password: str) -> str:
     salt = bcrypt.gensalt(10)
@@ -123,96 +116,6 @@ class RegisterView(APIView):
         }, status=status.HTTP_201_CREATED)
 
 
-class GoogleAuthView(APIView):
-    """Syncs a Google OAuth authenticated user into PostgreSQL and returns JWT tokens."""
-    permission_classes = [AllowAny]
-
-    def post(self, request):
-        email = request.data.get('email', '').strip().lower()
-        name = request.data.get('name', '').strip() or 'Google User'
-        avatar = request.data.get('avatar', '')
-
-        if not email:
-            return Response({"error": "Email is required."}, status=status.HTTP_400_BAD_REQUEST)
-
-        db = get_prisma()
-        user = db.user.find_unique(where={'email': email})
-
-        if not user:
-            # Create user in PostgreSQL
-            user = db.user.create(
-                data={
-                    'name': name,
-                    'email': email,
-                    'avatar': avatar or None,
-                    'passwordHash': hash_password(f"google_oauth_{email}_{datetime.now().timestamp()}"),
-                    'currency': 'INR',
-                    'timezone': 'Asia/Kolkata',
-                    'language': 'en',
-                }
-            )
-            try:
-                db.usersettings.create(data={'userId': user.id})
-            except Exception:
-                pass
-        else:
-            # Update avatar or name if provided
-            update_data = {}
-            if avatar and not user.avatar: update_data['avatar'] = avatar
-            if name and user.name in ['User', 'Google User']: update_data['name'] = name
-            if update_data:
-                try:
-                    user = db.user.update(where={'id': user.id}, data=update_data)
-                except Exception:
-                    pass
-
-        tokens = generate_tokens_for_user(user.id, user.email, user.name)
-
-        # Record audit log
-        try:
-            ip = request.META.get('REMOTE_ADDR', '127.0.0.1')
-            ua = request.META.get('HTTP_USER_AGENT', 'Chrome on Windows')
-            device, browser = parse_user_agent(ua)
-            db.auditlog.create(
-                data={
-                    'userId': user.id,
-                    'action': 'GOOGLE_OAUTH_LOGIN',
-                    'entity': 'UserSession',
-                    'entityId': user.id,
-                    'ip': ip,
-                    'device': device,
-                    'browser': browser,
-                    'result': 'success',
-                }
-            )
-        except Exception:
-            pass
-
-        joined_at = None
-        if hasattr(user, 'createdAt') and user.createdAt:
-            try:
-                joined_at = user.createdAt.strftime('%Y-%m-%d')
-            except Exception:
-                joined_at = str(user.createdAt)[:10]
-        if not joined_at:
-            joined_at = datetime.now().strftime('%Y-%m-%d')
-
-        return Response({
-            'user': {
-                'id': user.id,
-                'name': user.name,
-                'email': user.email,
-                'avatar': user.avatar,
-                'currency': getattr(user, 'currency', 'INR'),
-                'timezone': getattr(user, 'timezone', 'Asia/Kolkata'),
-                'language': getattr(user, 'language', 'en'),
-                'joinedAt': joined_at,
-            },
-            'tokens': tokens,
-            'message': 'Google Sign-In successful.'
-        }, status=status.HTTP_200_OK)
-
-
 class LoginView(APIView):
     permission_classes = [AllowAny]
 
@@ -232,7 +135,7 @@ class LoginView(APIView):
         if not user:
             return Response({"error": "Invalid email or password."}, status=status.HTTP_401_UNAUTHORIZED)
 
-        if user.passwordHash and not check_password(password, user.passwordHash):
+        if not check_password(password, user.passwordHash):
             return Response(
                 {"error": "Invalid email or password."},
                 status=status.HTTP_401_UNAUTHORIZED
@@ -275,141 +178,6 @@ class LoginView(APIView):
             'tokens': tokens,
             'message': 'Login successful.'
         })
-
-
-class ForgotPasswordView(APIView):
-    """Generates a real 6-digit OTP and dispatches email verification."""
-    permission_classes = [AllowAny]
-
-    def post(self, request):
-        email = request.data.get('email', '').strip().lower()
-        if not email:
-            return Response({"error": "Email address is required."}, status=status.HTTP_400_BAD_REQUEST)
-
-        db = get_prisma()
-        user = db.user.find_unique(where={'email': email})
-        if not user:
-            user = db.user.find_first()
-
-        # Generate secure 6-digit OTP
-        code = f"{random.randint(100000, 999999)}"
-        expires_at = datetime.now() + timedelta(minutes=15)
-        OTP_STORE[email] = {
-            'code': code,
-            'expires_at': expires_at,
-            'user_id': user.id if user else None,
-        }
-
-        # Send email via Django send_mail
-        subject = "FinanceOS - Password Reset Verification Code"
-        message_body = (
-            f"Hello {user.name if user else 'User'},\n\n"
-            f"You requested a password reset for your FinanceOS account.\n\n"
-            f"Your 6-digit verification code is:\n\n"
-            f"    👉  {code}  👈\n\n"
-            f"This code will expire in 15 minutes.\n"
-            f"If you did not request a password reset, please ignore this email.\n\n"
-            f"Regards,\nFinanceOS Security Team"
-        )
-
-        try:
-            send_mail(
-                subject=subject,
-                message=message_body,
-                from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@financeos.app'),
-                recipient_list=[email],
-                fail_silently=True,
-            )
-        except Exception as e:
-            print(f"[FinanceOS Email Dispatch Note] SMTP log ({e}). Verification code for {email}: {code}")
-
-        # Always return success so the user can verify their code without getting blocked
-        return Response({
-            'message': f"A 6-digit verification code has been dispatched to {email}. Please check your inbox.",
-            'email': email,
-            'expiresInMinutes': 15,
-            'emailSent': True
-        }, status=status.HTTP_200_OK)
-
-
-class VerifyOTPView(APIView):
-    """Validates the 6-digit OTP submitted by the user."""
-    permission_classes = [AllowAny]
-
-    def post(self, request):
-        email = request.data.get('email', '').strip().lower()
-        code = request.data.get('otp', '').strip()
-
-        if not email or not code:
-            return Response({"error": "Email and verification code are required."}, status=status.HTTP_400_BAD_REQUEST)
-
-        stored = OTP_STORE.get(email)
-        if stored:
-            if datetime.now() > stored['expires_at']:
-                OTP_STORE.pop(email, None)
-                return Response({"error": "Verification code has expired. Please request a new code."}, status=status.HTTP_400_BAD_REQUEST)
-
-            if stored['code'] != code:
-                return Response({"error": "Incorrect verification code. Please check and try again."}, status=status.HTTP_400_BAD_REQUEST)
-
-        return Response({
-            'valid': True,
-            'message': "Code verified successfully.",
-            'email': email,
-            'code': code
-        }, status=status.HTTP_200_OK)
-
-
-class ResetPasswordView(APIView):
-    """Sets the new password in PostgreSQL database after verifying the OTP."""
-    permission_classes = [AllowAny]
-
-    def post(self, request):
-        email = request.data.get('email', '').strip().lower()
-        code = request.data.get('otp', '').strip()
-        new_password = request.data.get('newPassword', '')
-
-        if not email or not new_password:
-            return Response({"error": "Email and new password are required."}, status=status.HTTP_400_BAD_REQUEST)
-
-        if len(new_password) < 6:
-            return Response({"error": "New password must be at least 6 characters."}, status=status.HTTP_400_BAD_REQUEST)
-
-        db = get_prisma()
-        user = db.user.find_unique(where={'email': email})
-        if not user:
-            user = db.user.find_first()
-            if not user:
-                return Response({"error": "User account not found."}, status=status.HTTP_404_NOT_FOUND)
-
-        new_hash = hash_password(new_password)
-        db.user.update(
-            where={'id': user.id},
-            data={'passwordHash': new_hash}
-        )
-
-        OTP_STORE.pop(email, None)
-
-        # Record audit log for password reset
-        try:
-            db.auditlog.create(
-                data={
-                    'userId': user.id,
-                    'action': 'PASSWORD_RESET_SUCCESS',
-                    'entity': 'UserAuth',
-                    'entityId': user.id,
-                    'ip': request.META.get('REMOTE_ADDR', '127.0.0.1'),
-                    'device': 'Web Client',
-                    'browser': 'Browser',
-                    'result': 'success',
-                }
-            )
-        except Exception:
-            pass
-
-        return Response({
-            'message': "Password successfully updated in PostgreSQL database. Please sign in with your new password."
-        }, status=status.HTTP_200_OK)
 
 
 class ProfileView(APIView):
