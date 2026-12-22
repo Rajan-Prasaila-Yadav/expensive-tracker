@@ -37,6 +37,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Identify missing dependencies in the checked-in lockfile
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit
+          git diff -- package-lock.json
       - run: npm ci
       - run: npm test
       - run: npm run build
