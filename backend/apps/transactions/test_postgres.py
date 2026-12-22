@@ -45,3 +45,14 @@ class LedgerFlow(SimpleTestCase):
         self.assertEqual(self.client.get(url, **other_auth).json()["results"], [])
         self.assertEqual(self.client.delete(url + key + "/", **auth).status_code, 200)
         self.assertEqual(self.client.get(url, **auth).json()["results"], [])
+
+        change_url = "/api/auth/change-password/"
+        change = {"newPassword": "Updated-CI-only-482"}
+        incomplete = self.client.post(change_url, change, content_type="application/json", **auth)
+        self.assertEqual(incomplete.status_code, 400)
+        change["currentPassword"] = credentials["password"]
+        updated = self.client.post(change_url, change, content_type="application/json", **auth)
+        self.assertEqual(updated.status_code, 200)
+        credentials["password"] = change["newPassword"]
+        signed_in = self.client.post("/api/auth/login/", credentials, content_type="application/json")
+        self.assertEqual(signed_in.status_code, 200)

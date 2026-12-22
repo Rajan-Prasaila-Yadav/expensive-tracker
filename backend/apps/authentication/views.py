@@ -308,9 +308,8 @@ class ChangePasswordView(APIView):
         if not new_pw or len(new_pw) < 6:
             return Response({"error": "New password must be at least 6 characters."}, status=status.HTTP_400_BAD_REQUEST)
 
-        if current_pw and user.passwordHash:
-            if not check_password(current_pw, user.passwordHash):
-                return Response({"error": "Current password is incorrect."}, status=status.HTTP_400_BAD_REQUEST)
+        if not current_pw or not check_password(current_pw, user.passwordHash):
+            return Response({"error": "Current password is incorrect."}, status=status.HTTP_400_BAD_REQUEST)
 
         new_hash = hash_password(new_pw)
         db.user.update(

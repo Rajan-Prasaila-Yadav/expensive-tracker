@@ -294,7 +294,7 @@ Working directory — `frontend/`
 | Variable | Required | Description | Example |
 | :--- | :---: | :--- | :--- |
 | `DATABASE_URL` | ✅ | Supabase PostgreSQL URI with SSL mode | `postgresql://postgres:pwd@host:5432/postgres?sslmode=require` |
-| `SECRET_KEY` | ✅ | Cryptographic signing key for Django | `django-insecure-prod-key-xyz...` |
+| `SECRET_KEY` | ✅ | Cryptographic signing key for Django | Generate privately |
 | `DEBUG` | ✅ | Disable verbose error pages in production | `False` |
 
 ### Frontend Configuration (`frontend/.env` or Vercel Variables)
@@ -308,7 +308,7 @@ Working directory — `frontend/`
 
 ## 🛡️ Security, RBAC & Audit Trail
 
-The transaction list uses the authenticated user ID to filter Prisma queries. The listing tests cover anonymous requests, account filtering and sorting with a mocked database. Review other endpoints separately before using real financial data.
+The transaction list uses the authenticated user ID to filter Prisma queries. The listing tests cover anonymous requests, account filtering and sorting with a mocked database. CI also runs the email login and ledger flow against disposable PostgreSQL. Review other endpoints separately before using real financial data.
 
 ---
 

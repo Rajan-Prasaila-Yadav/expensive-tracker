@@ -1,7 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from "react";
+import React, { createContext, useContext, useState, useCallback } from "react";
 import apiClient from "@/lib/api-client.ts";
 import { toast } from "sonner";
-import { supabase } from "@/lib/supabase.ts";
 import type { User as SupabaseUser, Session } from "@supabase/supabase-js";
 
 export interface DeviceInfo {
@@ -47,6 +46,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<UserProfile | null>(() => {
     try {
+      if (!localStorage.getItem("access_token")) return null;
       const stored = localStorage.getItem("user");
       return stored ? JSON.parse(stored) : null;
     } catch {
@@ -54,69 +54,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   });
   const [isLoading, setIsLoading] = useState(false);
-
-  // Sync Google user with Django backend
-  const syncGoogleUserWithBackend = async (sbUser: SupabaseUser) => {
-    try {
-      const email = sbUser.email || "";
-      const meta = sbUser.user_metadata || {};
-      const name = meta.full_name || meta.name || email.split("@")[0];
-      const avatar = meta.avatar_url || meta.picture || "";
-
-      const res = await apiClient.post("/auth/google/", {
-        email,
-        name,
-        avatar,
-      });
-
-      const { user: userData, tokens } = res.data;
-      if (tokens) {
-        localStorage.setItem("access_token", tokens.access);
-        localStorage.setItem("refresh_token", tokens.refresh);
-      }
-      setUser(userData);
-      localStorage.setItem("user", JSON.stringify(userData));
-      return userData;
-    } catch (err) {
-      console.error("Google user backend sync error:", err);
-      throw err;
-    }
-  };
-
-  useEffect(() => {
-    // 1. Check local session
-    const token = localStorage.getItem("access_token");
-    const storedUser = localStorage.getItem("user");
-    if (token && storedUser && !user) {
-      try {
-        setUser(JSON.parse(storedUser));
-      } catch {}
-    }
-
-    // The OAuth redirect reloads the application.  Supabase restores that
-    // session here; we then exchange the Google identity for the app's Django
-    // JWT and user record.  Without this listener Google succeeds but the app
-    // never becomes signed in.
-    const { data: authListener } = supabase.auth.onAuthStateChange((event, currentSession) => {
-      setSession(currentSession);
-      setSupabaseUser(currentSession?.user ?? null);
-
-      if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && currentSession?.user) {
-        void syncGoogleUserWithBackend(currentSession.user).catch(() => {
-          toast.error("Google sign-in completed, but the account could not be connected to the server.");
-        });
-      }
-
-      if (event === "SIGNED_OUT") {
-        localStorage.removeItem("user");
-        localStorage.removeItem("access_token");
-        localStorage.removeItem("refresh_token");
-        setUser(null);
-      }
-    });
-
-    return () => authListener.subscription.unsubscribe();
-  }, []);
 
   const signIn = async (email: string, password: string): Promise<boolean> => {
     const cleanEmail = email.trim().toLowerCase();
@@ -169,32 +106,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInWithGoogle = async (): Promise<boolean> => {
-    try {
-      const redirectUrl = window.location.origin + "/";
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: {
-          redirectTo: redirectUrl,
-          queryParams: {
-            access_type: "offline",
-            prompt: "select_account",
-          },
-        },
-      });
-
-      if (error) {
-        toast.error(error.message || "Failed to launch Google Sign-In");
-        return false;
-      }
-      return true;
-    } catch (err: any) {
-      toast.error(err?.message || "Google Sign-In error occurred");
-      return false;
-    }
+    toast.error("Google sign-in is temporarily unavailable.");
+    return false;
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
     localStorage.removeItem("access_token");
     localStorage.removeItem("refresh_token");
     localStorage.removeItem("user");
