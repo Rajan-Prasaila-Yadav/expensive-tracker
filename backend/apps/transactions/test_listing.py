@@ -31,3 +31,21 @@ class ListingTests(TestCase):
         query = self.db.transaction.find_many.call_args.kwargs
         self.assertEqual(query["where"], {"userId": "owner"})
         self.assertEqual(query["order"], {"date": "desc"})
+
+
+class ConnectionRecoveryTests(TestCase):
+    def test_failed_start_does_not_poison_next_request(self):
+        from utils import prisma_client as clients
+        from unittest.mock import Mock
+        first, second = Mock(), Mock()
+        first.connect.side_effect = RuntimeError("unavailable")
+        with patch.object(clients, "_client", None), patch.object(
+            clients, "Prisma", side_effect=[first, second]
+        ), patch.dict(clients.os.environ, {"DATABASE_URL": '"postgresql://localhost/ci"'}):
+            with self.assertLogs(clients.__name__, level="ERROR"), self.assertRaises(RuntimeError):
+                clients.get_prisma()
+            self.assertIsNone(clients._client)
+            self.assertIs(clients.get_prisma(), second)
+            self.assertEqual(clients.os.environ["DATABASE_URL"], "postgresql://localhost/ci")
+            self.assertIs(clients.get_prisma(), second)
+            second.connect.assert_called_once()
