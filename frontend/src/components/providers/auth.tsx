@@ -1,8 +1,9 @@
 import { isAxiosError } from "axios";
 import { AuthContext } from "@/hooks/use-auth.ts";
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import apiClient, { clearSession } from "@/lib/api-client.ts";
 import { toast } from "sonner";
+import { supabase } from "@/lib/supabase.ts";
 import type { User as SupabaseUser, Session } from "@supabase/supabase-js";
 
 export interface DeviceInfo {
@@ -56,6 +57,77 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   });
   const [isLoading, setIsLoading] = useState(false);
+  const googleSyncInFlightRef = useRef<Promise<UserProfile> | null>(null);
+  const lastSyncedTokenRef = useRef<string | null>(null);
+
+  const syncGoogleSessionWithBackend = useCallback(async (currentSession: Session) => {
+    const accessToken = currentSession.access_token;
+    if (!accessToken) {
+      throw new Error("Missing Supabase access token.");
+    }
+
+    if (googleSyncInFlightRef.current) {
+      return googleSyncInFlightRef.current;
+    }
+
+    if (lastSyncedTokenRef.current === accessToken && sessionStorage.getItem("access_token")) {
+      const stored = sessionStorage.getItem("user");
+      if (stored) {
+        try {
+          const parsed = JSON.parse(stored) as UserProfile;
+          setUser(parsed);
+          return parsed;
+        } catch {}
+      }
+    }
+
+    const syncPromise = (async () => {
+      try {
+        const res = await apiClient.post("/auth/google/", { accessToken });
+        const { user: userData, tokens } = res.data;
+        if (tokens) {
+          sessionStorage.setItem("access_token", tokens.access);
+          sessionStorage.setItem("refresh_token", tokens.refresh);
+        }
+        setUser(userData);
+        sessionStorage.setItem("user", JSON.stringify(userData));
+        lastSyncedTokenRef.current = accessToken;
+        return userData as UserProfile;
+      } catch (err) {
+        console.error("Google user backend sync error:", err);
+        throw err;
+      } finally {
+        googleSyncInFlightRef.current = null;
+      }
+    })();
+
+    googleSyncInFlightRef.current = syncPromise;
+    return syncPromise;
+  }, []);
+
+  useEffect(() => {
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, currentSession) => {
+      setSession(currentSession);
+      setSupabaseUser(currentSession?.user ?? null);
+
+      if ((event === "SIGNED_IN" || event === "INITIAL_SESSION") && currentSession?.access_token) {
+        void syncGoogleSessionWithBackend(currentSession).catch((err) => {
+          const msg =
+            (isAxiosError(err) && err.response?.data?.error) ||
+            "Google sign-in completed, but the account could not be connected to the server.";
+          toast.error(msg);
+        });
+      }
+
+      if (event === "SIGNED_OUT") {
+        lastSyncedTokenRef.current = null;
+        clearSession();
+        setUser(null);
+      }
+    });
+
+    return () => authListener.subscription.unsubscribe();
+  }, [syncGoogleSessionWithBackend]);
 
   const signIn = async (email: string, password: string): Promise<boolean> => {
     const cleanEmail = email.trim().toLowerCase();
@@ -108,8 +180,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signInWithGoogle = async (): Promise<boolean> => {
-    toast.error("Google sign-in is temporarily unavailable.");
-    return false;
+    try {
+      const redirectUrl = `${window.location.origin}/`;
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: redirectUrl,
+          queryParams: {
+            access_type: "offline",
+            prompt: "select_account",
+          },
+        },
+      });
+      if (error) {
+        toast.error(error.message || "Failed to launch Google Sign-In");
+        return false;
+      }
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Google Sign-In error occurred";
+      toast.error(msg);
+      return false;
+    }
   };
 
   const signOut = async () => {
@@ -118,6 +210,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       toast.warning("Signed out locally. Server revocation could not be confirmed.");
     }
+    try {
+      await supabase.auth.signOut();
+    } catch {}
+    lastSyncedTokenRef.current = null;
     clearSession();
     setUser(null);
     setSupabaseUser(null);

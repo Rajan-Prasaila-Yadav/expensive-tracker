@@ -1,12 +1,13 @@
 from django.urls import path
 from .views import SessionRefreshView
 from .views import (
-    RegisterView, LoginView, ProfileView, SettingsView, ChangePasswordView, ActiveSessionsView,
+    RegisterView, LoginView, GoogleAuthView, ProfileView, SettingsView, ChangePasswordView, ActiveSessionsView,
 )
 
 urlpatterns = [
     path('register/', RegisterView.as_view(), name='auth-register'),
     path('login/', LoginView.as_view(), name='auth-login'),
+    path('google/', GoogleAuthView.as_view(), name='auth-google'),
     path('refresh/', SessionRefreshView.as_view(), name='token-refresh'),
     path('profile/', ProfileView.as_view(), name='auth-profile'),
     path('settings/', SettingsView.as_view(), name='auth-settings'),

@@ -1,5 +1,11 @@
+import json
+import os
+import secrets
+import urllib.error
+import urllib.request
 import bcrypt
 from datetime import datetime
+from prisma.errors import UniqueViolationError
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -215,6 +221,147 @@ class LoginView(APIView):
             'tokens': tokens,
             'message': 'Login successful.'
         })
+
+
+class GoogleAuthView(APIView):
+    """Exchanges a verified Supabase Google OAuth access token for app JWT session tokens."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        access_token = request.data.get('accessToken') or request.data.get('access_token')
+        if not isinstance(access_token, str) or not access_token.strip():
+            return Response(
+                {"error": "Missing Supabase access token."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        supabase_url = os.getenv('SUPABASE_URL', '').rstrip('/')
+        supabase_key = os.getenv('SUPABASE_ANON_KEY', '')
+        if not supabase_url or not supabase_key:
+            return Response(
+                {"error": "Google sign-in is not configured on the server."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+
+        # Verify the access token directly with Supabase Auth
+        req = urllib.request.Request(
+            f"{supabase_url}/auth/v1/user",
+            headers={
+                'Authorization': f"Bearer {access_token.strip()}",
+                'apikey': supabase_key,
+                'Accept': 'application/json',
+            },
+            method='GET',
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                sb_user = json.loads(resp.read().decode('utf-8'))
+        except urllib.error.HTTPError:
+            return Response(
+                {"error": "Invalid or expired Google sign-in session. Please try again."},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+        except Exception:
+            return Response(
+                {"error": "Could not verify Google sign-in with Supabase. Please try again."},
+                status=status.HTTP_502_BAD_GATEWAY
+            )
+
+        email = (sb_user.get('email') or '').strip().lower()
+        if not email:
+            return Response(
+                {"error": "Google account did not provide an email address."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        meta = sb_user.get('user_metadata') or {}
+        if not sb_user.get('email_confirmed_at') and not meta.get('email_verified'):
+            return Response(
+                {"error": "Google account email is not verified."},
+                status=status.HTTP_401_UNAUTHORIZED
+            )
+
+        name = (meta.get('full_name') or meta.get('name') or email.split('@')[0]).strip() or 'Google User'
+        avatar = (meta.get('avatar_url') or meta.get('picture') or '').strip()
+
+        db = get_prisma()
+        user = db.user.find_unique(where={'email': email})
+
+        if not user:
+            try:
+                user = db.user.create(
+                    data={
+                        'name': name,
+                        'email': email,
+                        'avatar': avatar or None,
+                        'passwordHash': hash_password(secrets.token_urlsafe(32)),
+                        'currency': 'INR',
+                        'timezone': 'Asia/Kolkata',
+                        'language': 'en',
+                    }
+                )
+                try:
+                    db.usersettings.create(data={'userId': user.id})
+                except Exception:
+                    pass
+            except UniqueViolationError:
+                user = db.user.find_unique(where={'email': email})
+                if not user:
+                    return Response(
+                        {"error": "Could not load account after creation. Please try again."},
+                        status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                    )
+        else:
+            update_data = {}
+            if avatar and not user.avatar:
+                update_data['avatar'] = avatar
+            if name and user.name in ('User', 'Google User'):
+                update_data['name'] = name
+            if update_data:
+                try:
+                    user = db.user.update(where={'id': user.id}, data=update_data)
+                except Exception:
+                    pass
+
+        tokens = generate_tokens_for_user(user.id, request)
+
+        try:
+            ip = request.META.get('REMOTE_ADDR', '127.0.0.1')
+            ua = request.META.get('HTTP_USER_AGENT', 'Chrome on Windows')
+            device, browser = parse_user_agent(ua)
+            db.auditlog.create(
+                data={
+                    'userId': user.id,
+                    'action': 'GOOGLE_OAUTH_LOGIN',
+                    'entity': 'UserSession',
+                    'entityId': user.id,
+                    'ip': ip,
+                    'device': device,
+                    'browser': browser,
+                    'result': 'success',
+                }
+            )
+        except Exception:
+            pass
+
+        joined_at = user.createdAt.strftime('%Y-%m-%d') if getattr(user, 'createdAt', None) else datetime.now().strftime('%Y-%m-%d')
+
+        return Response({
+            'user': {
+                'id': user.id,
+                'name': user.name,
+                'email': user.email,
+                'phone': getattr(user, 'phone', None),
+                'avatar': user.avatar,
+                'currency': getattr(user, 'currency', 'INR'),
+                'timezone': getattr(user, 'timezone', 'Asia/Kolkata'),
+                'language': getattr(user, 'language', 'en'),
+                'joinedAt': joined_at,
+            },
+            'tokens': tokens,
+            'message': 'Google Sign-In successful.'
+        }, status=status.HTTP_200_OK)
 
 
 class ProfileView(APIView):
