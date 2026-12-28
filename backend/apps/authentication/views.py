@@ -20,16 +20,49 @@ def check_password(password: str, hashed: str) -> bool:
     except Exception:
         return False
 
-def generate_tokens_for_user(user_id: str, email: str, name: str):
-    """Generate JWT Access & Refresh token pair."""
+def generate_tokens_for_user(user_id, request, previous=None):
+    # One row per session. Atomically replacing its identifier consumes the
+    # previous refresh token and invalidates the corresponding access token.
+    from uuid import uuid4
+    from django.utils import timezone
+    from rest_framework.exceptions import AuthenticationFailed
+    sid = str(uuid4())
+    db = get_prisma()
+    if previous:
+        changed = db.device.update_many(
+            where={'userId': user_id, 'id': previous},
+            data={'id': sid, 'lastActive': timezone.now()}
+        )
+        if changed != 1:
+            raise AuthenticationFailed('Session has ended.')
+    else:
+        device, browser = parse_user_agent(request.META.get('HTTP_USER_AGENT', ''))
+        db.device.create(data={'id': sid, 'userId': user_id, 'name': device,
+                               'os': device, 'browser': browser})
     refresh = RefreshToken()
     refresh['user_id'] = user_id
-    refresh['email'] = email
-    refresh['name'] = name
-    return {
-        'access': str(refresh.access_token),
-        'refresh': str(refresh),
-    }
+    refresh['sid'] = sid
+    return {'access': str(refresh.access_token), 'refresh': str(refresh)}
+
+
+class SessionRefreshView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        from rest_framework_simplejwt.exceptions import TokenError
+        from rest_framework.exceptions import AuthenticationFailed
+        value = request.data.get('refresh')
+        if not isinstance(value, str) or not value:
+            raise AuthenticationFailed('Missing refresh token.')
+        try:
+            token = RefreshToken(value)
+        except TokenError as exc:
+            raise AuthenticationFailed('Invalid refresh token.') from exc
+        if not token.get('sid') or not token.get('user_id'):
+            raise AuthenticationFailed('Sign in again.')
+        return Response(generate_tokens_for_user(token['user_id'], request, token['sid']))
+
 
 def parse_user_agent(ua_string: str):
     """Simple parser for user agent to detect device, browser, OS."""
@@ -59,6 +92,7 @@ def parse_user_agent(ua_string: str):
 
 
 class RegisterView(APIView):
+    authentication_classes = []
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -73,6 +107,8 @@ class RegisterView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        if len(password.encode('utf-8')) > 72:
+            return Response({'error': 'Password exceeds 72 bytes.'}, status=400)
         if len(password) < 6:
             return Response(
                 {"error": "Password must be at least 6 characters."},
@@ -101,7 +137,7 @@ class RegisterView(APIView):
             except Exception:
                 pass
 
-        tokens = generate_tokens_for_user(user.id, user.email, user.name)
+        tokens = generate_tokens_for_user(user.id, request)
 
         return Response({
             'user': {
@@ -117,6 +153,7 @@ class RegisterView(APIView):
 
 
 class LoginView(APIView):
+    authentication_classes = []
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -141,7 +178,7 @@ class LoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED
             )
 
-        tokens = generate_tokens_for_user(user.id, user.email, user.name)
+        tokens = generate_tokens_for_user(user.id, request)
 
         # Record audit log for login
         try:
@@ -181,7 +218,6 @@ class LoginView(APIView):
 
 
 class ProfileView(APIView):
-    permission_classes = [AllowAny]
 
     def get(self, request):
         user_id = get_authenticated_user_id(request)
@@ -233,7 +269,13 @@ class ProfileView(APIView):
         if 'name' in data: update_data['name'] = data['name']
         if 'phone' in data: update_data['phone'] = data['phone']
         if 'currency' in data: update_data['currency'] = data['currency']
-        if 'timezone' in data: update_data['timezone'] = data['timezone']
+        if 'timezone' in data:
+            from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+            try:
+                ZoneInfo(data['timezone'])
+            except (TypeError, ValueError, ZoneInfoNotFoundError):
+                return Response({'error': 'Invalid time zone.'}, status=400)
+            update_data['timezone'] = data['timezone']
         if 'language' in data: update_data['language'] = data['language']
         if 'dateFormat' in data: update_data['dateFormat'] = data['dateFormat']
         if 'avatar' in data: update_data['avatar'] = data['avatar']
@@ -258,7 +300,6 @@ class ProfileView(APIView):
 
 
 class SettingsView(APIView):
-    permission_classes = [AllowAny]
 
     def put(self, request):
         user_id = get_authenticated_user_id(request)
@@ -292,7 +333,6 @@ class SettingsView(APIView):
 
 
 class ChangePasswordView(APIView):
-    permission_classes = [AllowAny]
 
     def post(self, request):
         user_id = get_authenticated_user_id(request)
@@ -305,6 +345,8 @@ class ChangePasswordView(APIView):
         current_pw = d.get('currentPassword', '')
         new_pw = d.get('newPassword', '')
 
+        if len(new_pw.encode('utf-8')) > 72:
+            return Response({'error': 'Password exceeds 72 bytes.'}, status=400)
         if not new_pw or len(new_pw) < 6:
             return Response({"error": "New password must be at least 6 characters."}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -312,90 +354,40 @@ class ChangePasswordView(APIView):
             return Response({"error": "Current password is incorrect."}, status=status.HTTP_400_BAD_REQUEST)
 
         new_hash = hash_password(new_pw)
-        db.user.update(
-            where={'id': user_id},
-            data={'passwordHash': new_hash}
-        )
+        with db.tx() as tx:
+            tx.user.update(where={'id': user_id}, data={'passwordHash': new_hash})
+            tx.device.delete_many(where={'userId': user_id, 'id': {'not': request.auth['sid']}})
 
         return Response({'message': 'Password changed successfully.'})
 
 
 class ActiveSessionsView(APIView):
-    """Lists logged in devices and sessions dynamically tracked in PostgreSQL."""
-    permission_classes = [AllowAny]
-
     def get(self, request):
-        user_id = get_authenticated_user_id(request)
-        ip = request.META.get('REMOTE_ADDR', '127.0.0.1')
-        ua = request.META.get('HTTP_USER_AGENT', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0.0.0')
-        current_device, current_browser = parse_user_agent(ua)
-
-        db = get_prisma()
-        sessions = [
-            {
-                'id': 'sess-current',
-                'device': current_device,
-                'browser': current_browser,
-                'ip': ip,
-                'location': 'Local Machine / Active Network',
-                'lastActive': 'Active right now',
-                'isCurrent': True,
-            }
-        ]
-
-        if user_id:
-            try:
-                login_logs = db.auditlog.find_many(
-                    where={'userId': user_id, 'action': 'USER_LOGIN'},
-                    order={'createdAt': 'desc'},
-                    take=5
-                )
-                seen_combos = {f"{current_device}-{ip}"}
-                for log in login_logs:
-                    log_ip = log.ip or '127.0.0.1'
-                    log_dev = log.device or 'Unknown Device'
-                    combo = f"{log_dev}-{log_ip}"
-                    if combo not in seen_combos:
-                        seen_combos.add(combo)
-                        sessions.append({
-                            'id': f"sess-{log.id}",
-                            'device': log_dev,
-                            'browser': log.browser or 'Web Browser',
-                            'ip': log_ip,
-                            'location': 'Authenticated Client',
-                            'lastActive': log.createdAt.strftime('%b %d, %Y at %H:%M'),
-                            'isCurrent': False,
-                        })
-            except Exception:
-                pass
-
-        return Response({'sessions': sessions})
+        from django.utils import timezone
+        from rest_framework_simplejwt.settings import api_settings
+        rows = get_prisma().device.find_many(
+            where={'userId': request.user.id,
+                   'lastActive': {'gte': timezone.now() - api_settings.REFRESH_TOKEN_LIFETIME}},
+            order={'lastActive': 'desc'}
+        )
+        return Response({'sessions': [{
+            'id': row.id, 'device': row.name, 'browser': row.browser,
+            'ip': '', 'location': '', 'lastActive': row.lastActive.isoformat(),
+            'isCurrent': row.id == request.auth['sid']
+        } for row in rows]})
 
     def post(self, request):
-        user_id = get_authenticated_user_id(request)
+        where = {'userId': request.user.id}
         action = request.data.get('action')
-        session_id = request.data.get('sessionId')
-
-        db = get_prisma()
-        if user_id:
-            try:
-                db.auditlog.create(
-                    data={
-                        'userId': user_id,
-                        'action': 'SESSION_REVOKED',
-                        'entity': 'UserSession',
-                        'entityId': session_id or 'all_others',
-                        'ip': request.META.get('REMOTE_ADDR', '127.0.0.1'),
-                        'device': 'Security Killswitch',
-                        'browser': 'API',
-                        'result': 'success',
-                    }
-                )
-            except Exception:
-                pass
-
         if action == 'revoke_all_others':
-            return Response({'message': 'Successfully logged out from all other devices.'})
-        elif action == 'revoke':
-            return Response({'message': f'Device session {session_id} successfully terminated.'})
-        return Response({'error': 'Invalid action'}, status=status.HTTP_400_BAD_REQUEST)
+            where['id'] = {'not': request.auth['sid']}
+        elif action == 'logout':
+            where['id'] = request.auth['sid']
+        elif action == 'revoke' and isinstance(request.data.get('sessionId'), str):
+            where['id'] = request.data['sessionId']
+        else:
+            return Response({'error': 'Invalid action'}, status=400)
+        count = get_prisma().device.delete_many(where=where)
+        if action == 'revoke' and not count:
+            return Response({'error': 'Session no longer exists.'}, status=404)
+        return Response({'revoked': count})

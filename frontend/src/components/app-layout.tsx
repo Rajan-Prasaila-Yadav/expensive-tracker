@@ -13,16 +13,12 @@ import { useAuth } from "@/hooks/use-auth.ts";
 type Props = { children: ReactNode };
 
 export default function AppLayout({ children }: Props) {
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [menuPath, setMenuPath] = useState<string | null>(null);
   const [installModalOpen, setInstallModalOpen] = useState(false);
   const location = useLocation();
+  const mobileMenuOpen = menuPath === location.key;
   const { user } = useAuth();
   const unread = NOTIFICATIONS.filter((n) => !n.read).length;
-
-  // Automatically close mobile menu when route changes
-  useEffect(() => {
-    setMobileMenuOpen(false);
-  }, [location.pathname]);
 
   // Lock body scroll when mobile drawer is open
   useEffect(() => {
@@ -49,7 +45,7 @@ export default function AppLayout({ children }: Props) {
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={() => setMobileMenuOpen(true)}
+            onClick={() => setMenuPath(location.key)}
             className="p-1.5 rounded-lg text-foreground hover:bg-muted active:scale-95 transition-all cursor-pointer"
             aria-label="Open navigation menu"
           >
@@ -100,7 +96,7 @@ export default function AppLayout({ children }: Props) {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.2 }}
-              onClick={() => setMobileMenuOpen(false)}
+              onClick={() => setMenuPath(null)}
               className="fixed inset-0 bg-black/60 backdrop-blur-xs"
               aria-hidden="true"
             />
@@ -115,9 +111,9 @@ export default function AppLayout({ children }: Props) {
             >
               <AppSidebar
                 isMobile
-                onNavigate={() => setMobileMenuOpen(false)}
+                onNavigate={() => setMenuPath(null)}
                 onOpenInstallModal={() => {
-                  setMobileMenuOpen(false);
+                  setMenuPath(null);
                   setInstallModalOpen(true);
                 }}
               />

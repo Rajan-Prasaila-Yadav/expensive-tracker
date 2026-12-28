@@ -1,3 +1,4 @@
+import { isAxiosError } from "axios";
 import { useState, useEffect, useCallback } from "react";
 import AppLayout from "@/components/app-layout.tsx";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card.tsx";
@@ -20,7 +21,7 @@ import { Link } from "react-router-dom";
 import ThemeToggle from "@/components/theme-toggle.tsx";
 import apiClient from "@/lib/api-client.ts";
 import { useAuth } from "@/hooks/use-auth.ts";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
 import { NOTIFICATIONS } from "@/lib/mock-data.ts";
 
 type NotifKey = "budgetAlerts" | "transactionAlerts" | "weeklyReport" | "monthlyReport" | "securityAlerts" | "emailDigest";
@@ -128,8 +129,10 @@ export default function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    fetchProfileAndSettings();
-    fetchSessions();
+    const load = async () => {
+      await Promise.all([fetchProfileAndSettings(), fetchSessions()]);
+    };
+    void load();
   }, [fetchProfileAndSettings, fetchSessions]);
 
   const handleTheme = (t: "light" | "dark" | "system") => {
@@ -183,8 +186,8 @@ export default function SettingsPage() {
       await apiClient.post("/auth/change-password/", { currentPassword: currentPw, newPassword: newPw });
       setCurrentPw(""); setNewPw(""); setConfirmPw("");
       toast.success("Password successfully updated!");
-    } catch (err: any) {
-      const msg = err.response?.data?.error || "Failed to update password. Check your current password.";
+    } catch (err) {
+      const msg = (isAxiosError(err) && err.response?.data?.error) || "Failed to update password. Check your current password.";
       toast.error(msg);
     }
   };
@@ -195,8 +198,7 @@ export default function SettingsPage() {
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));
       toast.success("Device session terminated successfully!");
     } catch {
-      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-      toast.success("Session removed");
+      toast.error("Could not revoke the session. Try again.");
     }
   };
 
@@ -206,8 +208,7 @@ export default function SettingsPage() {
       setSessions((prev) => prev.filter((s) => s.isCurrent));
       toast.success("Logged out from all other active devices!");
     } catch {
-      setSessions((prev) => prev.filter((s) => s.isCurrent));
-      toast.success("Other device sessions terminated");
+      toast.error("Could not revoke the session. Try again.");
     }
   };
 

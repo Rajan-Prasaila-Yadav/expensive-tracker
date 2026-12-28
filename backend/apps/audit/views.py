@@ -1,11 +1,9 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
 from utils.prisma_client import get_prisma
 from utils.auth_helper import get_authenticated_user_id
 
 class AuditLogListView(APIView):
-    permission_classes = [AllowAny]
 
     def get(self, request):
         db = get_prisma()

@@ -1,4 +1,6 @@
-import { useMemo, useState } from "react";
+import { calcSummary } from "@/lib/mock-data";
+import { matchesCalendarFilter } from "@/lib/calendar-match";
+import { useCallback, useMemo, useState } from "react";
 import AppLayout from "@/components/app-layout.tsx";
 import PageHeader from "@/components/page-header.tsx";
 import TransactionRow from "@/components/transaction-row.tsx";
@@ -16,10 +18,10 @@ import {
 import TransactionDetailModal from "@/pages/transactions/_components/TransactionDetailModal.tsx";
 import TransactionFormModal from "@/pages/transactions/_components/TransactionFormModal.tsx";
 import DeleteConfirmDialog from "@/pages/transactions/_components/DeleteConfirmDialog.tsx";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils.ts";
-import CalendarFilter, { type CalendarFilterValue, matchesCalendarFilter } from "@/components/calendar-filter.tsx";
+import CalendarFilter, { type CalendarFilterValue } from "@/components/calendar-filter.tsx";
 import { exportToCSV, exportToPDF } from "@/lib/export-utils.ts";
 import { IconOrLogoDisplay } from "@/pages/categories/page.tsx";
 import { useDebounce } from "@/hooks/use-debounce.ts";
@@ -71,9 +73,9 @@ export default function IncomePage() {
     return Array.from(map.values());
   }, [incomeSources, categories]);
 
-  const getSource = (id: string) => {
+  const getSource = useCallback((id: string) => {
     return allStreams.find((s) => s.id === id) || incomeSources.find((s) => s.id === id) || categories.find((c) => c.id === id);
-  };
+  }, [allStreams, incomeSources, categories]);
 
   // Filtered & Sorted Income Transactions
   const incomeTxs = useMemo(() => {
@@ -126,21 +128,22 @@ export default function IncomePage() {
       }
       return sortDir === "asc" ? diff : -diff;
     });
-  }, [transactions, search, sourceFilter, accountFilter, statusFilter, dateFilter, sortField, sortDir, allStreams, paymentMethods]);
+  }, [transactions, search, sourceFilter, accountFilter, statusFilter, dateFilter, sortField, sortDir, getSource, paymentMethods]);
 
-  const totalIncome = incomeTxs.filter((t: Transaction) => t.status === "completed").reduce((s: number, t: Transaction) => s + t.amount, 0);
+  const totalIncome = calcSummary(incomeTxs).income;
+  const completedCount = incomeTxs.filter(t => t.status === "completed").length;
   const monthlyData = useMemo(() => getMonthlyData(6, transactions), [transactions]);
   const thisMonth = monthlyData[monthlyData.length - 1]?.income ?? 0;
-  const avgIncome = incomeTxs.length > 0 ? Math.round(totalIncome / incomeTxs.length) : 0;
+  const avgIncome = completedCount ? totalIncome / completedCount : 0;
 
   const bySource = useMemo(() => {
     return allStreams.map((src) => {
-      const total = transactions
+      const total = incomeTxs
         .filter((t: Transaction) => t.type === "income" && (t.sourceId === src.id || t.categoryId === src.id) && t.status === "completed")
         .reduce((s: number, t: Transaction) => s + t.amount, 0);
       return { ...src, total };
     }).filter((s) => s.total > 0);
-  }, [allStreams, transactions]);
+  }, [allStreams, incomeTxs]);
 
   const handleExportCSV = () => {
     const exportData = incomeTxs.map((t) => ({

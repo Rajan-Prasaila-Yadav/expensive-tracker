@@ -1,3 +1,4 @@
+import { isAxiosError } from "axios";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Wallet, Eye, EyeOff, Check, ArrowRight, ShieldCheck, ArrowLeft } from "lucide-react";
@@ -52,8 +53,8 @@ export default function ResetPassword() {
 
       toast.success(res.data?.message || "Password successfully updated! Please sign in.");
       navigate("/sign-in");
-    } catch (err: any) {
-      const msg = err.response?.data?.error || "Failed to reset password. Please request a new verification code.";
+    } catch (err) {
+      const msg = (isAxiosError(err) && err.response?.data?.error) || "Failed to reset password. Please request a new verification code.";
       toast.error(msg);
     } finally {
       setLoading(false);

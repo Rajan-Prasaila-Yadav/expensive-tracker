@@ -1,19 +1,7 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
 
-/**
- * API Client for Django REST Backend.
- * 
- * - In development (Vite dev server): API calls go to /api and Vite proxies them to localhost:8000
- * - In production (Vercel): API calls go directly to the Railway backend URL
- */
-// `/api` is only proxied by Vite during local development.  A deployed static
-// frontend has no such proxy, so it must call the deployed Django API.
-const configuredUrl = import.meta.env.VITE_API_URL ? import.meta.env.VITE_API_URL.replace(/\/+$/, "") : "";
-const API_BASE_URL = configuredUrl || (
-  import.meta.env.DEV
-    ? "/api"
-    : "https://expensive-track-ten.vercel.app"
-);
+// Development uses the Vite proxy. Deployments can override the API origin.
+const API_BASE_URL = (import.meta.env.VITE_API_URL || "/api").replace(/\/+$/, "");
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -24,88 +12,61 @@ export const apiClient = axios.create({
   withCredentials: false,
 });
 
-// Request Interceptor: Attach JWT Token from localStorage if available
-apiClient.interceptors.request.use(
-  (config: InternalAxiosRequestConfig) => {
-    const token = localStorage.getItem("access_token");
-    if (token && config.headers) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
+// Keep credentials scoped to this tab. A new login must not inherit an older ledger.
+for (const key of ["access_token", "refresh_token", "user", "financeos_transactions_v1",
+  "financeos_categories_v1", "financeos_sources_v1", "financeos_payment_methods_v1",
+  "financeos_budgets_v1"]) localStorage.removeItem(key);
 
-// Response Interceptor: Handle auto-refresh on 401 Unauthorized
-let isRefreshing = false;
-let failedQueue: Array<{
-  resolve: (value?: unknown) => void;
-  reject: (reason?: unknown) => void;
-}> = [];
+export function clearSession() {
+  for (const key of ["access_token", "refresh_token", "user"]) sessionStorage.removeItem(key);
+}
 
-const processQueue = (error: AxiosError | null, token: string | null = null) => {
-  failedQueue.forEach((prom) => {
-    if (error) {
-      prom.reject(error);
-    } else {
-      prom.resolve(token);
-    }
-  });
-  failedQueue = [];
-};
+function publicAuth(url?: string) {
+  return url === "/auth/login/" || url === "/auth/register/";
+}
 
-apiClient.interceptors.response.use(
-  (response) => response,
-  async (error: AxiosError) => {
-    const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
-
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          failedQueue.push({ resolve, reject });
-        })
-          .then((token) => {
-            if (originalRequest.headers) {
-              originalRequest.headers.Authorization = `Bearer ${token}`;
-            }
-            return apiClient(originalRequest);
-          })
-          .catch((err) => Promise.reject(err));
-      }
-
-      originalRequest._retry = true;
-      isRefreshing = true;
-
-      const refreshToken = localStorage.getItem("refresh_token");
-
-      if (refreshToken) {
-        try {
-          const res = await axios.post(`${API_BASE_URL}/auth/refresh/`, {
-            refresh: refreshToken,
-          });
-
-          const newAccessToken = res.data.access;
-          localStorage.setItem("access_token", newAccessToken);
-
-          if (originalRequest.headers) {
-            originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
-          }
-
-          processQueue(null, newAccessToken);
-          return apiClient(originalRequest);
-        } catch (refreshError) {
-          processQueue(refreshError as AxiosError, null);
-          localStorage.removeItem("access_token");
-          localStorage.removeItem("refresh_token");
-          return Promise.reject(refreshError);
-        } finally {
-          isRefreshing = false;
-        }
-      }
-    }
-
-    return Promise.reject(error);
+apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  const token = sessionStorage.getItem("access_token");
+  if (token && !publicAuth(config.url)) {
+    config.headers.Authorization = "Bearer " + token;
+    (config as typeof config & { owner?: string }).owner = sessionStorage.getItem("user") ?? "";
   }
-);
+  return config;
+});
+
+let refreshing: Promise<string> | undefined;
+async function rotate(refresh: string) {
+  try {
+    const { data } = await axios.post(API_BASE_URL + "/auth/refresh/", { refresh }, { timeout: 20000 });
+    if (sessionStorage.getItem("refresh_token") !== refresh) throw new Error("Account changed");
+    if (!data.access || !data.refresh) throw new Error("Invalid session response");
+    sessionStorage.setItem("access_token", data.access);
+    sessionStorage.setItem("refresh_token", data.refresh);
+    return data.access as string;
+  } catch (error) {
+    if (sessionStorage.getItem("refresh_token") === refresh &&
+        axios.isAxiosError(error) && [401, 403].includes(error.response?.status ?? 0)) {
+      clearSession();
+      window.location.replace("/sign-in");
+    }
+    throw error;
+  } finally {
+    refreshing = undefined;
+  }
+}
+
+apiClient.interceptors.response.use(response => response, async (error: AxiosError) => {
+  const req = error.config as (InternalAxiosRequestConfig & { _retry?: boolean; owner?: string }) | undefined;
+  const refresh = sessionStorage.getItem("refresh_token");
+  if (!req || req._retry || error.response?.status !== 401 || publicAuth(req.url) || !refresh) throw error;
+  if (req.owner !== sessionStorage.getItem("user")) throw error;
+  req._retry = true;
+  const access = sessionStorage.getItem("access_token");
+  if (req.headers.Authorization === "Bearer " + access) {
+    refreshing ??= rotate(refresh);
+    await refreshing;
+  }
+  return apiClient(req);
+});
 
 export default apiClient;

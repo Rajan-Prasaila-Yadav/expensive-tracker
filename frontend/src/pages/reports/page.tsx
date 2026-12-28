@@ -1,3 +1,4 @@
+import { matchesCalendarFilter } from "@/lib/calendar-match";
 import { useState, useMemo } from "react";
 import AppLayout from "@/components/app-layout.tsx";
 import PageHeader from "@/components/page-header.tsx";
@@ -5,7 +6,7 @@ import { Button } from "@/components/ui/button.tsx";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
 import {
-  CATEGORIES, PAYMENT_METHODS, calcSummary, formatCurrency,
+  CATEGORIES, PAYMENT_METHODS, calcSummary, netContribution, formatCurrency,
   getCategoryById, getPaymentMethodById, type Transaction,
 } from "@/lib/mock-data.ts";
 import { Download, FileSpreadsheet, Printer, TrendingUp, TrendingDown, ArrowUpDown, ArrowRightLeft } from "lucide-react";
@@ -13,8 +14,8 @@ import { format, parseISO } from "date-fns";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils.ts";
 import { motion } from "motion/react";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
-import CalendarFilter, { type CalendarFilterValue, matchesCalendarFilter } from "@/components/calendar-filter.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
+import CalendarFilter, { type CalendarFilterValue } from "@/components/calendar-filter.tsx";
 import { exportToCSV, exportToPDF } from "@/lib/export-utils.ts";
 
 type SortField = "date" | "amount" | "title";
@@ -45,7 +46,7 @@ export default function ReportsPage() {
         return true;
       })
       .sort((a: Transaction, b: Transaction) => {
-        let cmp = 0;
+        let cmp: number;
         if (sortField === "date") cmp = new Date(a.date).getTime() - new Date(b.date).getTime();
         else if (sortField === "amount") cmp = a.amount - b.amount;
         else cmp = a.title.localeCompare(b.title);
@@ -90,6 +91,7 @@ export default function ReportsPage() {
         "Payment Method": method?.name ?? "",
         Status: tx.status.toUpperCase(),
         Amount: tx.type === "income" ? tx.amount : -tx.amount,
+        "Net contribution": netContribution(tx),
         Notes: tx.notes ?? "",
       };
     });
@@ -115,6 +117,7 @@ export default function ReportsPage() {
         category: cat?.name ?? "",
         method: method?.name ?? "",
         amount: tx.amount,
+        net: netContribution(tx),
         status: tx.status,
       };
     });
@@ -135,6 +138,7 @@ export default function ReportsPage() {
         { key: "category", label: "Category" },
         { key: "method", label: "Payment Wallet" },
         { key: "amount", label: "Amount (₹)" },
+        { key: "net", label: "Net (INR)" },
         { key: "status", label: "Status" },
       ]
     );

@@ -33,6 +33,8 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -r requirements.txt
       - run: echo "SECRET_KEY=$(openssl rand -hex 48)" >> "$GITHUB_ENV"
+      - name: Check Prisma mirrors against the canonical backend schema
+        run: cmp prisma/schema.prisma schema.prisma && cmp prisma/schema.prisma ../prisma/schema.prisma
       - run: python -m prisma generate --schema=prisma/schema.prisma
       - run: python -m prisma db push --schema=prisma/schema.prisma --skip-generate
       - run: python manage.py test apps.transactions.test_listing apps.transactions.test_postgres

@@ -1,15 +1,4 @@
-/**
- * Global transaction and metadata store.
- * 
- * ARCHITECTURE:
- * - PRIMARY: Django REST API → PostgreSQL (Supabase) — the source of truth
- * - CACHE: localStorage — display cache only; Django/PostgreSQL is the source of truth
- * 
- * On mount: Load from localStorage instantly, then fetch from API and overwrite.
- * On write: persist to the API first. A failed cloud request is never presented
- *           as a successful save, preventing device-specific phantom records.
- */
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import {
   type Transaction,
   type Category,
@@ -19,35 +8,6 @@ import {
 import apiClient from "@/lib/api-client.ts";
 import { toast } from "sonner";
 import { format } from "date-fns";
-
-const STORAGE_KEYS = {
-  TRANSACTIONS: "financeos_transactions_v1",
-  CATEGORIES: "financeos_categories_v1",
-  SOURCES: "financeos_sources_v1",
-  PAYMENT_METHODS: "financeos_payment_methods_v1",
-};
-
-function loadCache<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed as T;
-      if (parsed && !Array.isArray(parsed)) return parsed as T;
-    }
-  } catch (e) {
-    console.warn(`[Cache] Failed to parse ${key}:`, e);
-  }
-  return fallback;
-}
-
-function saveCache<T>(key: string, data: T) {
-  try {
-    localStorage.setItem(key, JSON.stringify(data));
-  } catch (e) {
-    console.warn(`[Cache] Failed to save ${key}:`, e);
-  }
-}
 
 export function makeTxId() {
   return `tx-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -76,40 +36,24 @@ export interface TransactionStore {
 }
 
 export function useTransactionStore(userId?: string): TransactionStore {
-  // Initialize from cache for instant display
-  const [transactions, setTransactions] = useState<Transaction[]>(() =>
-    loadCache<Transaction[]>(STORAGE_KEYS.TRANSACTIONS, [])
-  );
-  const [categories, setCategories] = useState<Category[]>(() =>
-    loadCache<Category[]>(STORAGE_KEYS.CATEGORIES, [])
-  );
-  const [incomeSources, setIncomeSources] = useState<IncomeSource[]>(() =>
-    loadCache<IncomeSource[]>(STORAGE_KEYS.SOURCES, [])
-  );
-  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>(() =>
-    loadCache<PaymentMethod[]>(STORAGE_KEYS.PAYMENT_METHODS, [])
-  );
-  const [loading, setLoading] = useState(true);
-
-  // Persist state changes to cache
-  useEffect(() => { saveCache(STORAGE_KEYS.TRANSACTIONS, transactions); }, [transactions]);
-  useEffect(() => { saveCache(STORAGE_KEYS.CATEGORIES, categories); }, [categories]);
-  useEffect(() => { saveCache(STORAGE_KEYS.SOURCES, incomeSources); }, [incomeSources]);
-  useEffect(() => { saveCache(STORAGE_KEYS.PAYMENT_METHODS, paymentMethods); }, [paymentMethods]);
-
-  // ─── FETCH: API-first, overwrite cache with server data ───
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [incomeSources, setIncomeSources] = useState<IncomeSource[]>([]);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
+  const [loading, setLoading] = useState(Boolean(userId));
+  const generation = useRef(0);
 
   const fetchTransactions = useCallback(async () => {
     try {
-      setLoading(true);
+      const requestId = ++generation.current;
+
       const res = await apiClient.get("/transactions/");
       const data = res.data?.results ?? res.data;
-      if (Array.isArray(data)) {
+      if (generation.current === requestId && Array.isArray(data)) {
         setTransactions(data);
-        saveCache(STORAGE_KEYS.TRANSACTIONS, data);
       }
     } catch (err) {
-      console.warn("[API] Failed to fetch transactions, using cache:", err);
+      toast.error("Transaction history unavailable. Refresh to retry.");
     } finally {
       setLoading(false);
     }
@@ -126,20 +70,17 @@ export function useTransactionStore(userId?: string): TransactionStore {
       if (catsRes.status === "fulfilled") {
         const data = Array.isArray(catsRes.value.data) ? catsRes.value.data : [];
         setCategories(data);
-        saveCache(STORAGE_KEYS.CATEGORIES, data);
       }
       if (srcsRes.status === "fulfilled") {
         const data = Array.isArray(srcsRes.value.data) ? srcsRes.value.data : [];
         setIncomeSources(data);
-        saveCache(STORAGE_KEYS.SOURCES, data);
       }
       if (pmsRes.status === "fulfilled") {
         const data = Array.isArray(pmsRes.value.data) ? pmsRes.value.data : [];
         setPaymentMethods(data);
-        saveCache(STORAGE_KEYS.PAYMENT_METHODS, data);
       }
     } catch (err) {
-      console.warn("[API] Failed to fetch metadata, using cache:", err);
+      toast.error("Could not load account details.");
     }
   }, []);
 
@@ -147,12 +88,12 @@ export function useTransactionStore(userId?: string): TransactionStore {
   // signs in. This makes the database—not a phone's localStorage—the source
   // of every visible record.
   useEffect(() => {
-    if (!userId) {
-      setLoading(false);
-      return;
-    }
-    fetchTransactions();
-    fetchAllMetadata();
+    if (!userId) return;
+    const load = async () => {
+      await Promise.all([fetchTransactions(), fetchAllMetadata()]);
+    };
+    void load();
+
   }, [userId, fetchTransactions, fetchAllMetadata]);
 
   // ─── WRITE: Optimistic update + API persist ───
@@ -161,23 +102,26 @@ export function useTransactionStore(userId?: string): TransactionStore {
     try {
       const res = await apiClient.post("/transactions/", data);
       const saved: Transaction = { ...data, ...res.data, id: res.data.id };
+      generation.current++;
       setTransactions((prev) => [saved, ...prev]);
+      await fetchAllMetadata();
       toast.success("Transaction saved!");
       return saved;
     } catch (err) {
-      console.error("[API] Failed to save transaction:", err);
+      console.error("[API] Failed to save transaction:");
       toast.error("Could not save transaction to the cloud. Please try again.");
       throw err;
     }
-  }, []);
+  }, [fetchAllMetadata]);
 
   const updateTransaction = useCallback(async (id: string, data: Partial<NewTransaction>) => {
     try {
-      await apiClient.put(`/transactions/${id}/`, data);
-      setTransactions((prev) => prev.map((t) => (t.id === id ? { ...t, ...data } : t)));
+      const updated = await apiClient.put(`/transactions/${id}/`, data);
+      generation.current++;
+      setTransactions((prev) => prev.map((t) => (t.id === id ? { ...t, ...data, ...updated.data } : t)));
       toast.success("Transaction updated!");
     } catch (err) {
-      console.error("[API] Failed to update transaction:", err);
+      console.error("[API] Failed to update transaction:");
       toast.error("Could not update transaction in the cloud.");
       throw err;
     }
@@ -186,10 +130,11 @@ export function useTransactionStore(userId?: string): TransactionStore {
   const deleteTransaction = useCallback(async (id: string) => {
     try {
       await apiClient.delete(`/transactions/${id}/`);
+      generation.current++;
       setTransactions((prev) => prev.filter((t) => t.id !== id));
       toast.success("Transaction deleted!");
     } catch (err) {
-      console.error("[API] Failed to delete transaction:", err);
+      console.error("[API] Failed to delete transaction:");
       toast.error("Could not delete transaction from the cloud.");
       throw err;
     }
@@ -199,11 +144,12 @@ export function useTransactionStore(userId?: string): TransactionStore {
     try {
       const res = await apiClient.post(`/transactions/${tx.id}/duplicate/`);
       const dupe: Transaction = { ...tx, ...res.data, id: res.data.id, title: `${tx.title} (Copy)`, date: format(new Date(), "yyyy-MM-dd"), time: format(new Date(), "HH:mm") };
+      generation.current++;
       setTransactions((prev) => [dupe, ...prev]);
       toast.success("Transaction duplicated!");
       return dupe;
     } catch (err) {
-      console.error("[API] Failed to duplicate transaction:", err);
+      console.error("[API] Failed to duplicate transaction:");
       toast.error("Could not duplicate transaction in the cloud.");
       throw err;
     }
@@ -218,7 +164,7 @@ export function useTransactionStore(userId?: string): TransactionStore {
         setCategories((prev) => prev.map((c) => (c.id === existing.id ? { ...c, ...data } : c)));
         toast.success("Category updated!");
       } catch (err) {
-        console.error("[API] Failed to update category:", err);
+        console.error("[API] Failed to update category:");
         toast.error("Could not update category in the cloud.");
         throw err;
       }
@@ -230,7 +176,7 @@ export function useTransactionStore(userId?: string): TransactionStore {
         setCategories((prev) => [...prev, newCat]);
         toast.success("Category created!");
       } catch (err) {
-        console.error("[API] Failed to create category:", err);
+        console.error("[API] Failed to create category:");
         toast.error("Could not create category in the cloud.");
         throw err;
       }
@@ -243,7 +189,7 @@ export function useTransactionStore(userId?: string): TransactionStore {
       setCategories((prev) => prev.filter((c) => c.id !== id));
       toast.success("Category deleted!");
     } catch (err) {
-      console.error("[API] Failed to delete category:", err);
+      console.error("[API] Failed to delete category:");
       toast.error("Could not delete category from the cloud.");
       throw err;
     }
@@ -258,7 +204,7 @@ export function useTransactionStore(userId?: string): TransactionStore {
         setIncomeSources((prev) => prev.map((s) => (s.id === existing.id ? { ...s, ...data } : s)));
         toast.success("Income source updated!");
       } catch (err) {
-        console.error("[API] Failed to update income source:", err);
+        console.error("[API] Failed to update income source:");
         toast.error("Could not update income source in the cloud.");
         throw err;
       }
@@ -270,7 +216,7 @@ export function useTransactionStore(userId?: string): TransactionStore {
         setIncomeSources((prev) => [...prev, newSrc]);
         toast.success("Income source created!");
       } catch (err) {
-        console.error("[API] Failed to create income source:", err);
+        console.error("[API] Failed to create income source:");
         toast.error("Could not create income source in the cloud.");
         throw err;
       }
@@ -283,7 +229,7 @@ export function useTransactionStore(userId?: string): TransactionStore {
       setIncomeSources((prev) => prev.filter((s) => s.id !== id));
       toast.success("Income source deleted!");
     } catch (err) {
-      console.error("[API] Failed to delete income source:", err);
+      console.error("[API] Failed to delete income source:");
       toast.error("Could not delete income source from the cloud.");
       throw err;
     }
@@ -298,7 +244,7 @@ export function useTransactionStore(userId?: string): TransactionStore {
         setPaymentMethods((prev) => prev.map((p) => (p.id === existing.id ? { ...p, ...data } : p)));
         toast.success("Payment method updated!");
       } catch (err) {
-        console.error("[API] Failed to update payment method:", err);
+        console.error("[API] Failed to update payment method:");
         toast.error("Could not update payment method in the cloud.");
         throw err;
       }
@@ -310,7 +256,7 @@ export function useTransactionStore(userId?: string): TransactionStore {
         setPaymentMethods((prev) => [...prev, newPm]);
         toast.success("Payment method created!");
       } catch (err) {
-        console.error("[API] Failed to create payment method:", err);
+        console.error("[API] Failed to create payment method:");
         toast.error("Could not create payment method in the cloud.");
         throw err;
       }
@@ -323,7 +269,7 @@ export function useTransactionStore(userId?: string): TransactionStore {
       setPaymentMethods((prev) => prev.filter((p) => p.id !== id));
       toast.success("Payment method deleted!");
     } catch (err) {
-      console.error("[API] Failed to delete payment method:", err);
+      console.error("[API] Failed to delete payment method:");
       toast.error("Could not delete payment method from the cloud.");
       throw err;
     }

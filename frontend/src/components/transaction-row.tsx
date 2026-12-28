@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dropdown-menu.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { toast } from "sonner";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
 import { IconOrLogoDisplay } from "@/pages/categories/page.tsx";
 
 type Props = {
@@ -107,7 +107,7 @@ export default function TransactionRow({ transaction: t, onView, onEdit, onDelet
           <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onEdit?.(t); }}>
             <Pencil size={14} className="mr-2" /> Edit
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onDuplicate ? onDuplicate(t) : toast.success("Duplicated"); }}>
+          <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onDuplicate?.(t); }}>
             <Copy size={14} className="mr-2" /> Duplicate
           </DropdownMenuItem>
           <DropdownMenuItem

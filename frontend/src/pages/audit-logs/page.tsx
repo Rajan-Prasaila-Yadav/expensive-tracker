@@ -1,3 +1,4 @@
+import { matchesCalendarFilter } from "@/lib/calendar-match";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import AppLayout from "@/components/app-layout.tsx";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card.tsx";
@@ -18,7 +19,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { toast } from "sonner";
 import apiClient from "@/lib/api-client.ts";
 import type { AuditLog } from "@/lib/mock-data.ts";
-import CalendarFilter, { type CalendarFilterValue, matchesCalendarFilter } from "@/components/calendar-filter.tsx";
+import CalendarFilter, { type CalendarFilterValue } from "@/components/calendar-filter.tsx";
 import { exportToCSV, exportToPDF } from "@/lib/export-utils.ts";
 
 type Result = "success" | "failure" | "warning";
@@ -96,7 +97,10 @@ export default function AuditLogsPage() {
   }, []);
 
   useEffect(() => {
-    fetchLogs();
+    const load = async () => {
+      await Promise.all([fetchLogs()]);
+    };
+    void load();
   }, [fetchLogs]);
 
   // Unique modules in logs

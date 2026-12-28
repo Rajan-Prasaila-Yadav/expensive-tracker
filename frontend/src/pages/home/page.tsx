@@ -6,7 +6,7 @@ import BudgetProgress from "@/components/budget-progress.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card.tsx";
 import {
-  calcSummary, getMonthlyData, getCategoryExpenseData, getCategoryIncomeData,
+  budgetSpent, calcSummary, getMonthlyData, getCategoryExpenseData, getCategoryIncomeData,
   formatCurrency, getCategoryById,
 } from "@/lib/mock-data.ts";
 import type { Transaction, Budget } from "@/lib/mock-data.ts";
@@ -20,7 +20,7 @@ import { format } from "date-fns";
 import { motion } from "motion/react";
 import TransactionDetailModal from "@/pages/transactions/_components/TransactionDetailModal.tsx";
 import TransactionFormModal from "@/pages/transactions/_components/TransactionFormModal.tsx";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
 import ThemeToggle from "@/components/theme-toggle.tsx";
 import { useAuth } from "@/hooks/use-auth.ts";
 import apiClient from "@/lib/api-client.ts";
@@ -34,8 +34,6 @@ export default function HomePage() {
     transactions,
     categories,
     loading,
-    fetchTransactions,
-    fetchAllMetadata,
     addTransaction,
     updateTransaction,
     deleteTransaction,
@@ -47,7 +45,7 @@ export default function HomePage() {
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [timeframe, setTimeframe] = useState<"all" | "month">("all");
-  const [categoryTab, setCategoryTab] = useState<"expense" | "income">("expense");
+  const [selectedTab, setCategoryTab] = useState<"expense" | "income">();
 
   // Fetch live budgets, notifications and refresh transactions from Django backend
   const fetchData = useCallback(async () => {
@@ -64,7 +62,7 @@ export default function HomePage() {
         const notifs = Array.isArray(notifsRes.value.data)
           ? notifsRes.value.data
           : notifsRes.value.data.results || [];
-        setUnreadCount(notifs.filter((n: any) => !n.read).length);
+        setUnreadCount(notifs.filter((n: {read: boolean}) => !n.read).length);
       }
     } catch {
       // Graceful fallback
@@ -72,10 +70,11 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    fetchData();
-    fetchTransactions();
-    fetchAllMetadata();
-  }, [fetchData, fetchTransactions, fetchAllMetadata]);
+    const load = async () => {
+      await Promise.all([fetchData()]);
+    };
+    void load();
+  }, [fetchData]);
 
   // Safe date helper to avoid UTC midnight timezone offset bugs
   const getTxDate = (dateStr?: string) => {
@@ -115,14 +114,11 @@ export default function HomePage() {
   // Active display summary
   const displaySummary = timeframe === "month" ? thisMonthSummary : allTimeSummary;
 
-  // Live Budgets
   const liveBudgets = useMemo(() => {
-    return budgets.map((b) => {
-      const liveSpent = transactions
-        .filter((t: Transaction) => t.categoryId === b.categoryId && t.type === "expense" && (t.status === "completed" || t.status === "cleared" || !t.status))
-        .reduce((s: number, t: Transaction) => s + t.amount, 0);
-      return { ...b, spent: liveSpent > 0 ? liveSpent : b.spent };
-    });
+    const now = new Date();
+    const today = [now.getFullYear(), String(now.getMonth()+1).padStart(2,"0"), String(now.getDate()).padStart(2,"0")].join("-");
+    return budgets.filter(b => b.startDate <= today && today <= b.endDate)
+      .map(b => ({ ...b, spent: budgetSpent(b, transactions) }));
   }, [budgets, transactions]);
 
   const totalBudget = liveBudgets.reduce((s, b) => s + b.limit, 0);
@@ -130,16 +126,11 @@ export default function HomePage() {
   const budgetPct = totalBudget > 0 ? Math.round((totalSpent / totalBudget) * 100) : 0;
 
   const monthlyData = useMemo(() => getMonthlyData(6, transactions), [transactions]);
-  const categoryExpenseData = useMemo(() => getCategoryExpenseData(transactions, categories), [transactions, categories]);
-  const categoryIncomeData = useMemo(() => getCategoryIncomeData(transactions, categories), [transactions, categories]);
+  const categoryRows = timeframe === "month" ? thisMonthTxs : transactions;
+  const categoryExpenseData = useMemo(() => getCategoryExpenseData(categoryRows, categories), [categoryRows, categories]);
+  const categoryIncomeData = useMemo(() => getCategoryIncomeData(categoryRows, categories), [categoryRows, categories]);
 
-  // Auto-switch to income if user has no expenses but has income
-  useEffect(() => {
-    if (categoryExpenseData.length === 0 && categoryIncomeData.length > 0) {
-      setCategoryTab("income");
-    }
-  }, [categoryExpenseData.length, categoryIncomeData.length]);
-
+  const categoryTab = selectedTab ?? (categoryExpenseData.length === 0 && categoryIncomeData.length ? "income" : "expense");
   const activeCategoryData = categoryTab === "expense" ? categoryExpenseData : categoryIncomeData;
 
   const recentTxs = useMemo(() => {
@@ -152,15 +143,15 @@ export default function HomePage() {
 
   const summaryCards = [
     {
-      label: "Total Balance",
-      value: formatCurrency(allTimeSummary.balance),
+      label: "Net cash flow",
+      value: formatCurrency(displaySummary.balance),
       icon: Wallet,
-      color: allTimeSummary.balance >= 0 ? "text-[var(--color-income)]" : "text-[var(--color-expense)]",
-      bg: allTimeSummary.balance >= 0 ? "bg-[var(--color-income-bg)]" : "bg-[var(--color-expense-bg)]",
+      color: displaySummary.balance >= 0 ? "text-[var(--color-income)]" : "text-[var(--color-expense)]",
+      bg: displaySummary.balance >= 0 ? "bg-[var(--color-income-bg)]" : "bg-[var(--color-expense-bg)]",
       trend: timeframe === "month"
         ? (thisMonthSummary.balance >= 0 ? `+${formatCurrency(thisMonthSummary.balance)} this month` : `${formatCurrency(thisMonthSummary.balance)} this month`)
         : `${transactions.length} total entries recorded`,
-      trendPositive: allTimeSummary.balance >= 0,
+      trendPositive: displaySummary.balance >= 0,
     },
     {
       label: timeframe === "month" ? "Monthly Income" : "Total Income",
@@ -353,7 +344,7 @@ export default function HomePage() {
                           fontSize: "12px",
                           boxShadow: "0 4px 12px rgba(0,0,0,0.1)",
                         }}
-                        formatter={(val: any, name: any) => [formatCurrency(Number(val) || 0), name === "income" ? "Income" : "Expense"]}
+                        formatter={(val: unknown, name: unknown) => [formatCurrency(Number(val) || 0), name === "income" ? "Income" : "Expense"]}
                       />
                       <Area type="monotone" dataKey="income" stroke="var(--color-income)" strokeWidth={2} fill="url(#incomeGrad)" />
                       <Area type="monotone" dataKey="expense" stroke="var(--color-expense)" strokeWidth={2} fill="url(#expenseGrad)" />
@@ -431,7 +422,7 @@ export default function HomePage() {
                               borderRadius: "10px",
                               fontSize: "12px",
                             }}
-                            formatter={(val: any) => [formatCurrency(Number(val) || 0), categoryTab === "expense" ? "Spent" : "Earned"]}
+                            formatter={(val: unknown) => [formatCurrency(Number(val) || 0), categoryTab === "expense" ? "Spent" : "Earned"]}
                           />
                         </PieChart>
                       </ResponsiveContainer>

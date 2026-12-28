@@ -3,7 +3,7 @@ import AppLayout from "@/components/app-layout.tsx";
 import PageHeader from "@/components/page-header.tsx";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card.tsx";
 import {
-  getMonthlyData, getCategoryExpenseData, formatCurrency, calcSummary,
+  getMonthlyData, getCategoryExpenseData, formatCurrency, calcSummary, trendLabel,
   type Transaction, type Category, type IncomeSource,
 } from "@/lib/mock-data.ts";
 import {
@@ -13,13 +13,13 @@ import {
   PolarAngleAxis,
 } from "recharts";
 import {
-  subDays, format, parseISO, isWithinInterval,
+  subMonths, startOfMonth, subDays, format, parseISO, isWithinInterval,
   startOfDay, endOfDay, getDay,
 } from "date-fns";
 import { TrendingUp, TrendingDown, Minus, ArrowUpRight, ArrowDownRight, Repeat2 } from "lucide-react";
 import { motion } from "motion/react";
 import { cn } from "@/lib/utils.ts";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
 import { IconOrLogoDisplay } from "@/pages/categories/page.tsx";
 
 type Period = "1w" | "1m" | "3m" | "6m" | "9m" | "1y";
@@ -80,9 +80,24 @@ function getSavingsRate(months: number, txs: Transaction[]) {
 }
 
 export default function AnalyticsPage() {
-  const { transactions, categories, incomeSources } = useTransactions();
+  const { transactions: ledger, categories, incomeSources } = useTransactions();
   const [period, setPeriod] = useState<Period>("1m");
   const [chartType, setChartType] = useState<"area" | "bar" | "line">("area");
+
+  const { transactions, previous } = useMemo(() => {
+    const today = startOfDay(new Date());
+    const days = period === "1w" ? 7 : period === "1m" ? 30 : 0;
+    const months = period === "1y" ? 12 : Number.parseInt(period, 10);
+    const first = days ? subDays(today, days - 1) : subMonths(startOfMonth(today), months - 1);
+    const prior = days ? subDays(first, days) : subMonths(first, months);
+    const from = format(first, "yyyy-MM-dd");
+    const until = format(today, "yyyy-MM-dd");
+    const priorFrom = format(prior, "yyyy-MM-dd");
+    return {
+      transactions: ledger.filter(t => t.date >= from && t.date <= until),
+      previous: calcSummary(ledger.filter(t => t.date >= priorFrom && t.date < from)),
+    };
+  }, [ledger, period]);
 
   const chartData = useMemo(() => {
     if (period === "1w") return getDailyData(7, transactions);
@@ -96,11 +111,9 @@ export default function AnalyticsPage() {
   const categoryData = useMemo(() => getCategoryExpenseData(transactions, categories), [transactions, categories]);
   const weekdayData = useMemo(() => getWeekdaySpendData(transactions), [transactions]);
   const incomeSourceData = useMemo(() => getIncomeSourceBreakdown(transactions, incomeSources, categories), [transactions, incomeSources, categories]);
-  const savingsData = useMemo(() => getSavingsRate(6, transactions), [transactions]);
+  const savingsData = useMemo(() => getSavingsRate(6, ledger), [ledger]);
 
-  const totalIncome = chartData.reduce((s, d) => s + d.income, 0);
-  const totalExpense = chartData.reduce((s, d) => s + d.expense, 0);
-  const netFlow = totalIncome - totalExpense;
+  const { income: totalIncome, expense: totalExpense, balance: netFlow } = calcSummary(transactions);
   const savingsRate = totalIncome > 0 ? Math.round(((totalIncome - totalExpense) / totalIncome) * 100) : 0;
 
   // Top spending categories radar data
@@ -111,13 +124,13 @@ export default function AnalyticsPage() {
       const spent = transactions
         .filter((t: Transaction) => t.categoryId === c.id && t.type === "expense" && t.status === "completed")
         .reduce((s: number, t: Transaction) => s + t.amount, 0);
-      return { category: c.name, spent, budget: c.budget || (spent > 0 ? spent * 1.2 : 5000) };
+      return { category: c.name, spent, budget: c.budget };
     });
   }, [categories, transactions]);
 
   const kpis = [
-    { label: "Total Income", value: formatCurrency(totalIncome), icon: TrendingUp, color: "text-[var(--color-income)]", bg: "bg-[var(--color-income-bg)]", trend: "+8.2% vs prev period", up: true },
-    { label: "Total Expenses", value: formatCurrency(totalExpense), icon: TrendingDown, color: "text-[var(--color-expense)]", bg: "bg-[var(--color-expense-bg)]", trend: "+3.1% vs prev period", up: false },
+    { label: "Total Income", value: formatCurrency(totalIncome), icon: TrendingUp, color: "text-[var(--color-income)]", bg: "bg-[var(--color-income-bg)]", trend: trendLabel(totalIncome, previous.income), up: totalIncome >= previous.income },
+    { label: "Total Expenses", value: formatCurrency(totalExpense), icon: TrendingDown, color: "text-[var(--color-expense)]", bg: "bg-[var(--color-expense-bg)]", trend: trendLabel(totalExpense, previous.expense), up: totalExpense <= previous.expense },
     { label: "Net Cash Flow", value: formatCurrency(netFlow), icon: Minus, color: netFlow >= 0 ? "text-[var(--color-income)]" : "text-[var(--color-expense)]", bg: netFlow >= 0 ? "bg-[var(--color-income-bg)]" : "bg-[var(--color-expense-bg)]", trend: netFlow >= 0 ? "Positive cash flow" : "Negative cash flow", up: netFlow >= 0 },
     { label: "Savings Rate", value: `${savingsRate}%`, icon: Repeat2, color: savingsRate >= 20 ? "text-[var(--color-income)]" : "text-[var(--color-warning)]", bg: savingsRate >= 20 ? "bg-[var(--color-income-bg)]" : "bg-[var(--color-warning-bg)]", trend: savingsRate >= 20 ? "Good savings habit" : "Below 20% target", up: savingsRate >= 20 },
   ];
@@ -376,21 +389,17 @@ export default function AnalyticsPage() {
         {/* Budget vs Actual Radar */}
         {radarData.length > 0 && (
           <Card>
-            <CardHeader><CardTitle className="text-base font-semibold">Budget vs Actual Spending</CardTitle></CardHeader>
+            <CardHeader><CardTitle className="text-base font-semibold">Spending by category</CardTitle></CardHeader>
             <CardContent>
               <ResponsiveContainer width="100%" height={300}>
                 <RadarChart data={radarData}>
                   <PolarGrid stroke="var(--color-border)" />
                   <PolarAngleAxis dataKey="category" tick={{ fontSize: 11 }} />
-                  <Radar name="Budget" dataKey="budget" stroke="var(--color-primary)" fill="var(--color-primary)" fillOpacity={0.12} strokeWidth={2} />
                   <Radar name="Spent" dataKey="spent" stroke="var(--color-expense)" fill="var(--color-expense)" fillOpacity={0.18} strokeWidth={2} />
                   <Tooltip formatter={(v) => formatCurrency(Number(v))} contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid var(--color-border)", backgroundColor: "var(--color-card)" }} />
                 </RadarChart>
               </ResponsiveContainer>
               <div className="flex items-center justify-center gap-6 mt-2">
-                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <span className="w-3 h-0.5 bg-[var(--color-primary)] inline-block rounded" /> Budget limit
-                </span>
                 <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <span className="w-3 h-0.5 bg-[var(--color-expense)] inline-block rounded" /> Actual spend
                 </span>

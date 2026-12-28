@@ -1,4 +1,6 @@
-import { useMemo, useState } from "react";
+import { calcSummary } from "@/lib/mock-data";
+import { matchesCalendarFilter } from "@/lib/calendar-match";
+import { useCallback, useMemo, useState } from "react";
 import AppLayout from "@/components/app-layout.tsx";
 import PageHeader from "@/components/page-header.tsx";
 import TransactionRow from "@/components/transaction-row.tsx";
@@ -16,10 +18,10 @@ import {
 import TransactionDetailModal from "@/pages/transactions/_components/TransactionDetailModal.tsx";
 import TransactionFormModal from "@/pages/transactions/_components/TransactionFormModal.tsx";
 import DeleteConfirmDialog from "@/pages/transactions/_components/DeleteConfirmDialog.tsx";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils.ts";
-import CalendarFilter, { type CalendarFilterValue, matchesCalendarFilter } from "@/components/calendar-filter.tsx";
+import CalendarFilter, { type CalendarFilterValue } from "@/components/calendar-filter.tsx";
 import { exportToCSV, exportToPDF } from "@/lib/export-utils.ts";
 import { IconOrLogoDisplay } from "@/pages/categories/page.tsx";
 import { useDebounce } from "@/hooks/use-debounce.ts";
@@ -58,7 +60,7 @@ export default function ExpensesPage() {
   const [deleteTx, setDeleteTx] = useState<Transaction | null>(null);
   const [showAdd, setShowAdd] = useState(false);
 
-  const getCat = (id: string) => categories.find((c) => c.id === id);
+  const getCat = useCallback((id: string) => categories.find((c) => c.id === id), [categories]);
 
   const expenseCategories = useMemo(() => {
     return categories.filter((c) => c.type === "expense" || c.type === "all");
@@ -115,17 +117,19 @@ export default function ExpensesPage() {
       }
       return sortDir === "asc" ? diff : -diff;
     });
-  }, [transactions, search, categoryFilter, accountFilter, statusFilter, dateFilter, sortField, sortDir, categories, paymentMethods]);
+  }, [transactions, search, categoryFilter, accountFilter, statusFilter, dateFilter, sortField, sortDir, getCat, paymentMethods]);
 
-  const totalExpense = expenseTxs.filter((t) => t.status === "completed").reduce((s: number, t: Transaction) => s + t.amount, 0);
+  const totalExpense = calcSummary(expenseTxs).expense;
+  const completedCount = expenseTxs.filter(t => t.status === "completed").length;
   const monthlyData = useMemo(() => getMonthlyData(6, transactions), [transactions]);
   const thisMonth = monthlyData[monthlyData.length - 1]?.expense ?? 0;
-  const avgPerTx = expenseTxs.length > 0 ? Math.round(totalExpense / expenseTxs.length) : 0;
+  const avgPerTx = completedCount ? totalExpense / completedCount : 0;
 
   // Category spending breakdown for active results
   const categoryData = useMemo(() => {
     const map: Record<string, number> = {};
     expenseTxs.forEach((t) => {
+      if (t.status !== "completed") return;
       if (t.categoryId) {
         map[t.categoryId] = (map[t.categoryId] || 0) + t.amount;
       }
@@ -138,7 +142,7 @@ export default function ExpensesPage() {
         return { id, name: displayName, icon: cat?.icon || "📁", amount, pct };
       })
       .sort((a, b) => b.amount - a.amount);
-  }, [expenseTxs, categories, totalExpense]);
+  }, [expenseTxs, getCat, totalExpense]);
 
   const handleExportCSV = () => {
     const exportData = expenseTxs.map((t) => ({

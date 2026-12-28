@@ -1,6 +1,7 @@
-import { useState, useMemo } from "react";
+import { matchesCalendarFilter } from "@/lib/calendar-match";
+import { useCallback, useState, useMemo } from "react";
 import {
-  formatCurrency, calcSummary, type Transaction, type TransactionType,
+  formatCurrency, calcSummary, netContribution, type Transaction, type TransactionType,
 } from "@/lib/mock-data.ts";
 import AppLayout from "@/components/app-layout.tsx";
 import PageHeader from "@/components/page-header.tsx";
@@ -21,8 +22,8 @@ import { motion, AnimatePresence } from "motion/react";
 import TransactionDetailModal from "./_components/TransactionDetailModal.tsx";
 import TransactionFormModal from "./_components/TransactionFormModal.tsx";
 import DeleteConfirmDialog from "./_components/DeleteConfirmDialog.tsx";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
-import CalendarFilter, { type CalendarFilterValue, matchesCalendarFilter } from "@/components/calendar-filter.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
+import CalendarFilter, { type CalendarFilterValue } from "@/components/calendar-filter.tsx";
 import { exportToCSV, exportToPDF } from "@/lib/export-utils.ts";
 import { IconOrLogoDisplay } from "@/pages/categories/page.tsx";
 
@@ -65,9 +66,9 @@ export default function TransactionsPage() {
   const [showAdd, setShowAdd] = useState(false);
 
   // Helper resolvers for dynamic metadata
-  const getCat = (id: string) => categories.find((c) => c.id === id);
-  const getSrc = (id: string) => incomeSources.find((s) => s.id === id);
-  const getPm = (id: string) => paymentMethods.find((p) => p.id === id);
+  const getCat = useCallback((id: string) => categories.find((c) => c.id === id), [categories]);
+  const getSrc = useCallback((id: string) => incomeSources.find((s) => s.id === id), [incomeSources]);
+  const getPm = useCallback((id: string) => paymentMethods.find((p) => p.id === id), [paymentMethods]);
 
   // Reset tab-specific filters on tab switch
   const handleTabChange = (newTab: "all" | TransactionType) => {
@@ -108,7 +109,7 @@ export default function TransactionsPage() {
     txs = txs.filter((t: Transaction) => matchesCalendarFilter(t.date, dateFilter));
 
     txs.sort((a: Transaction, b: Transaction) => {
-      let cmp = 0;
+      let cmp: number;
       if (sortField === "date") {
         cmp = new Date(`${a.date} ${a.time}`).getTime() - new Date(`${b.date} ${b.time}`).getTime();
       } else if (sortField === "amount") {
@@ -120,7 +121,7 @@ export default function TransactionsPage() {
     });
 
     return txs;
-  }, [transactions, tab, search, categoryFilter, sourceFilter, methodFilter, statusFilter, dateFilter, sortField, sortDir, categories, incomeSources]);
+  }, [transactions, tab, search, categoryFilter, sourceFilter, methodFilter, statusFilter, dateFilter, sortField, sortDir, getCat, getSrc]);
 
   const summary = useMemo(() => calcSummary(filtered), [filtered]);
 
@@ -155,6 +156,7 @@ export default function TransactionsPage() {
           : getCat(t.categoryId)?.name || t.categoryId,
       PaymentAccount: getPm(t.paymentMethodId)?.name || t.paymentMethodId,
       Amount: t.amount,
+      Net: netContribution(t),
       Status: t.status.toUpperCase(),
       Notes: t.notes || "",
     }));
@@ -183,6 +185,7 @@ export default function TransactionsPage() {
           : t.type === "expense"
           ? `-₹${t.amount.toLocaleString()}`
           : `₹${t.amount.toLocaleString()}`,
+      net: netContribution(t),
       status: t.status,
     }));
 
@@ -199,6 +202,7 @@ export default function TransactionsPage() {
         { key: "title", label: "Description" },
         { key: "details", label: "Category / Stream" },
         { key: "amount", label: "Amount (₹)" },
+        { key: "net", label: "Net (INR)" },
         { key: "status", label: "Status" },
       ]
     );

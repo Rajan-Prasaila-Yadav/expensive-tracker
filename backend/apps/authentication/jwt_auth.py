@@ -10,6 +10,7 @@ class PrismaAuthUser:
         self.id = user_data.id if hasattr(user_data, 'id') else user_data.get('id')
         self.name = user_data.name if hasattr(user_data, 'name') else user_data.get('name')
         self.email = user_data.email if hasattr(user_data, 'email') else user_data.get('email')
+        self.timezone = getattr(user_data, "timezone", "UTC")
         self.is_authenticated = True
         self.is_anonymous = False
         self.is_active = True
@@ -20,25 +21,27 @@ class PrismaAuthUser:
 
 class PrismaJWTAuthentication(BaseAuthentication):
     """Authenticate requests using JWT tokens with Prisma UUID user IDs."""
+    def authenticate_header(self, request):
+        return "Bearer"
+
     def authenticate(self, request):
-        auth_header = request.META.get('HTTP_AUTHORIZATION', '')
-        if not auth_header or not auth_header.startswith('Bearer '):
+        from rest_framework_simplejwt.exceptions import TokenError
+        header = request.META.get("HTTP_AUTHORIZATION", "")
+        if not header:
             return None
-
-        token_str = auth_header.split(' ')[1]
+        parts = header.split()
+        if len(parts) != 2 or parts[0].lower() != "bearer":
+            raise AuthenticationFailed("Invalid authorization header.")
         try:
-            token = AccessToken(token_str)
-            user_id = token.get('user_id')
-            if not user_id:
-                return None
-
-            db = get_prisma()
-            user = db.user.find_unique(where={'id': user_id})
-            if not user:
-                raise AuthenticationFailed("User not found.")
-
-            return (PrismaAuthUser(user), token)
-        except AuthenticationFailed:
-            raise
-        except Exception as e:
-            return None
+            token = AccessToken(parts[1])
+        except TokenError as exc:
+            raise AuthenticationFailed("Sign in again.") from exc
+        uid, sid = token.get("user_id"), token.get("sid")
+        if not uid or not sid:
+            raise AuthenticationFailed("Sign in again.")
+        device = get_prisma().device.find_first(
+            where={"id": sid, "userId": uid}, include={"user": True}
+        )
+        if not device or not device.user:
+            raise AuthenticationFailed("Session has ended.")
+        return PrismaAuthUser(device.user), token

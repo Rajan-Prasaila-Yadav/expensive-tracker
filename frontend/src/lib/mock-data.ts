@@ -122,15 +122,36 @@ export function formatCurrency(amount: number): string {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
-    maximumFractionDigits: 0,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
   }).format(amount);
 }
 
+export function netContribution(t: Transaction) {
+  if (t.status !== "completed" || t.type === "transfer") return 0;
+  return t.type === "income" ? t.amount : -t.amount;
+}
+
 export function calcSummary(txs: Transaction[] = []) {
-  const income = txs.filter((t) => t.type === "income").reduce((s, t) => s + t.amount, 0);
-  const expense = txs.filter((t) => t.type === "expense").reduce((s, t) => s + t.amount, 0);
-  const transfer = txs.filter((t) => t.type === "transfer").reduce((s, t) => s + t.amount, 0);
-  return { income, expense, transfer, balance: income - expense };
+  const cents = { income: 0, expense: 0, transfer: 0 };
+  for (const t of txs) {
+    if (t.status === "completed") cents[t.type] += Math.round(t.amount * 100);
+  }
+  return {
+    income: cents.income / 100, expense: cents.expense / 100,
+    transfer: cents.transfer / 100, balance: (cents.income - cents.expense) / 100,
+  };
+}
+
+export function budgetSpent(budget: Budget, rows: Transaction[]) {
+  return calcSummary(rows.filter(t => t.categoryId === budget.categoryId &&
+    t.date.slice(0, 10) >= budget.startDate && t.date.slice(0, 10) <= budget.endDate)).expense;
+}
+
+export function trendLabel(current: number, previous: number) {
+  if (!previous) return "No prior baseline";
+  const pct = 100 * (current - previous) / previous;
+  return (pct > 0 ? "+" : "") + pct.toFixed(1) + "% vs prior period";
 }
 
 export function getMonthlyData(months = 6, txs: Transaction[] = []) {
@@ -157,7 +178,7 @@ export function getMonthlyData(months = 6, txs: Transaction[] = []) {
 const VIBRANT_PALETTE = ["#3b82f6", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#06b6d4", "#f97316", "#14b8a6", "#6366f1"];
 
 export function getCategoryExpenseData(txs: Transaction[] = [], categories: Category[] = []) {
-  const expenseTxs = txs.filter((t) => t.type === "expense");
+  const expenseTxs = txs.filter((t) => t.status === "completed" && t.type === "expense");
   const map: Record<string, number> = {};
   for (const tx of expenseTxs) {
     if (tx.categoryId) {
@@ -185,7 +206,7 @@ export function getCategoryExpenseData(txs: Transaction[] = [], categories: Cate
 }
 
 export function getCategoryIncomeData(txs: Transaction[] = [], categories: Category[] = []) {
-  const incomeTxs = txs.filter((t) => t.type === "income");
+  const incomeTxs = txs.filter((t) => t.status === "completed" && t.type === "income");
   const map: Record<string, number> = {};
   for (const tx of incomeTxs) {
     const key = tx.categoryId || tx.sourceId || "general_income";

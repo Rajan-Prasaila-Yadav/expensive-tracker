@@ -1,0 +1,8 @@
+**/.env
+**/.env.*
+**/venv
+**/node_modules
+**/.git
+**/*.sqlite3
+**/__pycache__
+**/dist

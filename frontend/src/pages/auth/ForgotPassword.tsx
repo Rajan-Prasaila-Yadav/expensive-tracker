@@ -1,3 +1,4 @@
+import { isAxiosError } from "axios";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Wallet, ArrowLeft, ArrowRight, Mail } from "lucide-react";
@@ -44,12 +45,12 @@ export default function ForgotPassword() {
 
       toast.success(res.data?.message || "Password reset instructions sent to your email!");
       setSubmitted(true);
-    } catch (err: any) {
+    } catch (err) {
       if (supabaseSent) {
         toast.success("Password reset link sent to your email via Supabase!");
         setSubmitted(true);
       } else {
-        const msg = err.response?.data?.error || "Failed to send reset email. Please verify your email address.";
+        const msg = (isAxiosError(err) && err.response?.data?.error) || "Failed to send reset email. Please verify your email address.";
         toast.error(msg);
       }
     } finally {

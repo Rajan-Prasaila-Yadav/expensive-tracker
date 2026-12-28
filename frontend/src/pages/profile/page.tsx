@@ -19,7 +19,7 @@ import { format } from "date-fns";
 import { motion } from "motion/react";
 import { cn } from "@/lib/utils.ts";
 import { Link } from "react-router-dom";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
 import { useAuth } from "@/hooks/use-auth.ts";
 import apiClient from "@/lib/api-client.ts";
 
@@ -61,25 +61,14 @@ export default function ProfilePage() {
   const [loadingSessions, setLoadingSessions] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  // Sync form whenever authUser updates
-  useEffect(() => {
-    if (authUser) {
-      setForm({
-        name: authUser.name || "User",
-        email: authUser.email || "",
-        phone: authUser.phone || "",
-        currency: authUser.currency || "INR",
-      });
-      setAvatar(authUser.avatar);
-    }
-  }, [authUser]);
-
   // Fetch freshest profile from Django API
   const fetchProfile = useCallback(async () => {
     try {
       const res = await apiClient.get("/auth/profile/");
       if (res.data) {
         updateUser(res.data);
+        setForm({ name: res.data.name, email: res.data.email, phone: res.data.phone ?? "", currency: res.data.currency });
+        setAvatar(res.data.avatar);
       }
     } catch {
       // Ignored
@@ -102,10 +91,11 @@ export default function ProfilePage() {
   }, []);
 
   useEffect(() => {
-    fetchProfile();
-    fetchSessions();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const load = async () => {
+      await Promise.all([fetchProfile(), fetchSessions()]);
+    };
+    void load();
+  }, [fetchProfile, fetchSessions]);
 
   const user = authUser || {
     id: "user-default",
@@ -170,8 +160,7 @@ export default function ProfilePage() {
       setSessions((prev) => prev.filter((s) => s.id !== sessionId));
       toast.success("Device session successfully terminated!");
     } catch {
-      setSessions((prev) => prev.filter((s) => s.id !== sessionId));
-      toast.success("Device removed");
+      toast.error("Could not revoke the session.");
     }
   };
 
@@ -181,8 +170,7 @@ export default function ProfilePage() {
       setSessions((prev) => prev.filter((s) => s.isCurrent));
       toast.success("Signed out of all other devices!");
     } catch {
-      setSessions((prev) => prev.filter((s) => s.isCurrent));
-      toast.success("Signed out of other devices");
+      toast.error("Could not revoke the session.");
     }
   };
 

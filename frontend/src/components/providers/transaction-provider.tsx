@@ -1,23 +1,20 @@
-import { createContext, useContext, type ReactNode } from "react";
-import { useTransactionStore, type TransactionStore } from "@/hooks/use-transactions.ts";
+import { TransactionContext } from "@/hooks/use-ledger";
+import { type ReactNode } from "react";
+import { useTransactionStore } from "@/hooks/use-transactions.ts";
 import { useAuth } from "@/hooks/use-auth.ts";
 
-const TransactionContext = createContext<TransactionStore | null>(null);
+
 
 export function TransactionProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  // Reload from PostgreSQL whenever the signed-in account changes.  The store
-  // must not fetch before auth and then retain an anonymous device cache.
-  const store = useTransactionStore(user?.id);
+  return <AccountStore key={user?.id ?? "anonymous"} userId={user?.id}>{children}</AccountStore>;
+}
+
+function AccountStore({ userId, children }: { userId?: string; children: ReactNode }) {
+  const store = useTransactionStore(userId);
   return (
     <TransactionContext.Provider value={store}>
       {children}
     </TransactionContext.Provider>
   );
-}
-
-export function useTransactions(): TransactionStore {
-  const ctx = useContext(TransactionContext);
-  if (!ctx) throw new Error("useTransactions must be used within TransactionProvider");
-  return ctx;
 }

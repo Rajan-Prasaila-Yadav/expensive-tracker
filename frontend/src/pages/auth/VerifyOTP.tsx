@@ -1,3 +1,4 @@
+import { isAxiosError } from "axios";
 import { useState, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Wallet, ArrowLeft } from "lucide-react";
@@ -56,8 +57,8 @@ export default function VerifyOTP() {
       } else {
         navigate("/");
       }
-    } catch (err: any) {
-      const msg = err.response?.data?.error || "Invalid or expired verification code. Please check your email.";
+    } catch (err) {
+      const msg = (isAxiosError(err) && err.response?.data?.error) || "Invalid or expired verification code. Please check your email.";
       toast.error(msg);
     } finally {
       setLoading(false);
@@ -75,8 +76,8 @@ export default function VerifyOTP() {
       toast.success(res.data?.message || "A new 6-digit code has been dispatched to your email!");
       setOtp(["", "", "", "", "", ""]);
       refs[0].current?.focus();
-    } catch (err: any) {
-      const msg = err.response?.data?.error || "Failed to resend verification code.";
+    } catch (err) {
+      const msg = (isAxiosError(err) && err.response?.data?.error) || "Failed to resend verification code.";
       toast.error(msg);
     } finally {
       setResending(false);

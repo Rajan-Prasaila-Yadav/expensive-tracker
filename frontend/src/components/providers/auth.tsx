@@ -1,5 +1,7 @@
-import React, { createContext, useContext, useState, useCallback } from "react";
-import apiClient from "@/lib/api-client.ts";
+import { isAxiosError } from "axios";
+import { AuthContext } from "@/hooks/use-auth.ts";
+import React, { useState, useCallback } from "react";
+import apiClient, { clearSession } from "@/lib/api-client.ts";
 import { toast } from "sonner";
 import type { User as SupabaseUser, Session } from "@supabase/supabase-js";
 
@@ -26,7 +28,7 @@ export interface UserProfile {
   devices?: DeviceInfo[];
 }
 
-interface AuthContextType {
+export interface AuthContextType {
   user: UserProfile | null;
   supabaseUser: SupabaseUser | null;
   session: Session | null;
@@ -39,15 +41,15 @@ interface AuthContextType {
   updateUser: (updated: Partial<UserProfile>) => void;
 }
 
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [supabaseUser, setSupabaseUser] = useState<SupabaseUser | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<UserProfile | null>(() => {
     try {
-      if (!localStorage.getItem("access_token")) return null;
-      const stored = localStorage.getItem("user");
+      if (!sessionStorage.getItem("access_token")) return null;
+      const stored = sessionStorage.getItem("user");
       return stored ? JSON.parse(stored) : null;
     } catch {
       return null;
@@ -63,15 +65,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await apiClient.post("/auth/login/", { email: cleanEmail, password });
       const { user: userData, tokens } = res.data;
       if (tokens) {
-        localStorage.setItem("access_token", tokens.access);
-        localStorage.setItem("refresh_token", tokens.refresh);
+        sessionStorage.setItem("access_token", tokens.access);
+        sessionStorage.setItem("refresh_token", tokens.refresh);
       }
       setUser(userData);
-      localStorage.setItem("user", JSON.stringify(userData));
+      sessionStorage.setItem("user", JSON.stringify(userData));
       toast.success(`Welcome back, ${userData.name || "User"}!`);
       return true;
-    } catch (err: any) {
-      const msg = err.response?.data?.error || "Invalid email or password. Please check your credentials.";
+    } catch (err) {
+      const msg = (isAxiosError(err) && err.response?.data?.error) || "Invalid email or password. Please check your credentials.";
       toast.error(msg);
       return false;
     }
@@ -90,16 +92,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       const { user: userData, tokens } = res.data;
       if (tokens) {
-        localStorage.setItem("access_token", tokens.access);
-        localStorage.setItem("refresh_token", tokens.refresh);
+        sessionStorage.setItem("access_token", tokens.access);
+        sessionStorage.setItem("refresh_token", tokens.refresh);
       }
       setUser(userData);
-      localStorage.setItem("user", JSON.stringify(userData));
+      sessionStorage.setItem("user", JSON.stringify(userData));
 
       toast.success("Account created successfully!");
       return true;
-    } catch (err: any) {
-      const msg = err.response?.data?.error || "Registration failed. Please check your details.";
+    } catch (err) {
+      const msg = (isAxiosError(err) && err.response?.data?.error) || "Registration failed. Please check your details.";
       toast.error(msg);
       return false;
     }
@@ -111,9 +113,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
-    localStorage.removeItem("access_token");
-    localStorage.removeItem("refresh_token");
-    localStorage.removeItem("user");
+    try {
+      await apiClient.post("/auth/sessions/", { action: "logout" });
+    } catch {
+      toast.warning("Signed out locally. Server revocation could not be confirmed.");
+    }
+    clearSession();
     setUser(null);
     setSupabaseUser(null);
     setSession(null);
@@ -124,7 +129,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser((prev) => {
       if (!prev) return null;
       const next = { ...prev, ...updated };
-      localStorage.setItem("user", JSON.stringify(next));
+      sessionStorage.setItem("user", JSON.stringify(next));
       return next;
     });
   }, []);
@@ -147,15 +152,4 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       {children}
     </AuthContext.Provider>
   );
-}
-
-export function useAuth() {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used within an AuthProvider");
-  return ctx;
-}
-
-export function useUser() {
-  const { user } = useAuth();
-  return user;
 }

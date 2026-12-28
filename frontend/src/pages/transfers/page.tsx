@@ -1,4 +1,5 @@
-import { useState, useMemo } from "react";
+import { matchesCalendarFilter } from "@/lib/calendar-match";
+import { useCallback, useState, useMemo } from "react";
 import { formatCurrency, type Transaction } from "@/lib/mock-data.ts";
 import AppLayout from "@/components/app-layout.tsx";
 import PageHeader from "@/components/page-header.tsx";
@@ -18,8 +19,8 @@ import { motion, AnimatePresence } from "motion/react";
 import TransactionDetailModal from "@/pages/transactions/_components/TransactionDetailModal.tsx";
 import TransactionFormModal from "@/pages/transactions/_components/TransactionFormModal.tsx";
 import DeleteConfirmDialog from "@/pages/transactions/_components/DeleteConfirmDialog.tsx";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
-import CalendarFilter, { type CalendarFilterValue, matchesCalendarFilter } from "@/components/calendar-filter.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
+import CalendarFilter, { type CalendarFilterValue } from "@/components/calendar-filter.tsx";
 import { exportToCSV, exportToPDF } from "@/lib/export-utils.ts";
 import { IconOrLogoDisplay } from "@/pages/categories/page.tsx";
 
@@ -54,7 +55,7 @@ export default function TransfersPage() {
   const [deleteTx, setDeleteTx] = useState<Transaction | null>(null);
   const [showAdd, setShowAdd] = useState(false);
 
-  const getPm = (id: string) => paymentMethods.find((p) => p.id === id);
+  const getPm = useCallback((id: string) => paymentMethods.find((p) => p.id === id), [paymentMethods]);
 
   // Transfers only
   const allTransfers = useMemo(() => {
@@ -90,7 +91,7 @@ export default function TransfersPage() {
     txs = txs.filter((t: Transaction) => matchesCalendarFilter(t.date, dateFilter));
 
     txs.sort((a: Transaction, b: Transaction) => {
-      let cmp = 0;
+      let cmp: number;
       if (sortField === "date") {
         cmp = new Date(`${a.date} ${a.time}`).getTime() - new Date(`${b.date} ${b.time}`).getTime();
       } else if (sortField === "amount") {
@@ -102,7 +103,7 @@ export default function TransfersPage() {
     });
 
     return txs;
-  }, [allTransfers, search, methodFilter, statusFilter, dateFilter, sortField, sortDir]);
+  }, [allTransfers, search, methodFilter, statusFilter, dateFilter, sortField, sortDir, getPm]);
 
   const totalVolume = useMemo(() => {
     return filtered.filter((t: Transaction) => t.status === "completed").reduce((sum: number, t: Transaction) => sum + t.amount, 0);

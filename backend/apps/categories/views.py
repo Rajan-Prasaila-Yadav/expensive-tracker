@@ -1,15 +1,14 @@
+from utils.ledger import money
 from decimal import Decimal
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
-from rest_framework.permissions import AllowAny
 from utils.prisma_client import get_prisma
 from utils.auth_helper import get_authenticated_user_id
 
 # ── Categories ─────────────────────────────────────────────────────────────
 
 class CategoryListCreateView(APIView):
-    permission_classes = [AllowAny]
 
     def get(self, request):
         db = get_prisma()
@@ -38,7 +37,7 @@ class CategoryListCreateView(APIView):
             return Response({"error": "User authentication required"}, status=status.HTTP_401_UNAUTHORIZED)
 
         d = request.data
-        if not d.get('name'):
+        if not isinstance(d.get('name'), str) or not d['name'].strip():
             return Response({"error": "Category name is required"}, status=status.HTTP_400_BAD_REQUEST)
 
         category = db.category.create(
@@ -60,7 +59,6 @@ class CategoryListCreateView(APIView):
 
 
 class CategoryDetailView(APIView):
-    permission_classes = [AllowAny]
 
     def put(self, request, pk):
         db = get_prisma()
@@ -70,7 +68,10 @@ class CategoryDetailView(APIView):
             return Response({"error": "Category not found"}, status=status.HTTP_404_NOT_FOUND)
         d = request.data
         update_data = {}
-        if 'name' in d: update_data['name'] = d['name'].strip()
+        if 'name' in d:
+            if not isinstance(d['name'], str) or not d['name'].strip():
+                return Response({'error': 'Enter a name.'}, status=400)
+            update_data['name'] = d['name'].strip()
         if 'icon' in d: update_data['icon'] = d['icon']
         if 'color' in d: update_data['color'] = d['color']
         if 'type' in d: update_data['type'] = d['type']
@@ -100,7 +101,6 @@ class CategoryDetailView(APIView):
 # ── Payment Methods ────────────────────────────────────────────────────────
 
 class PaymentMethodListCreateView(APIView):
-    permission_classes = [AllowAny]
 
     def get(self, request):
         db = get_prisma()
@@ -125,14 +125,10 @@ class PaymentMethodListCreateView(APIView):
             return Response({"error": "User required"}, status=status.HTTP_401_UNAUTHORIZED)
 
         d = request.data
-        if not d.get('name'):
+        if not isinstance(d.get('name'), str) or not d['name'].strip():
             return Response({"error": "Account name is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        balance_val = d.get('balance', 0)
-        try:
-            balance_dec = Decimal(str(balance_val)) if balance_val is not None else Decimal('0')
-        except Exception:
-            balance_dec = Decimal('0')
+        balance_dec = money(d.get('balance') or 0, minimum=None)
 
         pm = db.paymentmethod.create(
             data={
@@ -155,7 +151,6 @@ class PaymentMethodListCreateView(APIView):
 
 
 class PaymentMethodDetailView(APIView):
-    permission_classes = [AllowAny]
 
     def put(self, request, pk):
         db = get_prisma()
@@ -165,12 +160,15 @@ class PaymentMethodDetailView(APIView):
             return Response({"error": "Payment method not found"}, status=status.HTTP_404_NOT_FOUND)
         d = request.data
         update_data = {}
-        if 'name' in d: update_data['name'] = d['name'].strip()
+        if 'name' in d:
+            if not isinstance(d['name'], str) or not d['name'].strip():
+                return Response({'error': 'Enter a name.'}, status=400)
+            update_data['name'] = d['name'].strip()
         if 'type' in d: update_data['type'] = d['type']
         if 'icon' in d: update_data['icon'] = d['icon']
         if 'last4' in d: update_data['last4'] = d['last4']
         if 'balance' in d and d['balance'] is not None:
-            update_data['balance'] = Decimal(str(d['balance']))
+            update_data['balance'] = money(d['balance'], minimum=None)
 
         pm = db.paymentmethod.update(
             where={'id': pk},
@@ -198,7 +196,6 @@ class PaymentMethodDetailView(APIView):
 # ── Income Sources ─────────────────────────────────────────────────────────
 
 class IncomeSourceListCreateView(APIView):
-    permission_classes = [AllowAny]
 
     def get(self, request):
         db = get_prisma()
@@ -242,14 +239,10 @@ class IncomeSourceListCreateView(APIView):
             return Response({"error": "User required"}, status=status.HTTP_401_UNAUTHORIZED)
 
         d = request.data
-        if not d.get('name'):
+        if not isinstance(d.get('name'), str) or not d['name'].strip():
             return Response({"error": "Income stream name is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        avg_val = d.get('monthlyAvg', 0)
-        try:
-            avg_dec = Decimal(str(avg_val)) if avg_val is not None else Decimal('0')
-        except Exception:
-            avg_dec = Decimal('0')
+        avg_dec = money(d.get('monthlyAvg') or 0, minimum=0)
 
         source = db.incomesource.create(
             data={
@@ -288,7 +281,6 @@ class IncomeSourceListCreateView(APIView):
 
 
 class IncomeSourceDetailView(APIView):
-    permission_classes = [AllowAny]
 
     def put(self, request, pk):
         db = get_prisma()
@@ -298,12 +290,15 @@ class IncomeSourceDetailView(APIView):
             return Response({"error": "Income source not found"}, status=status.HTTP_404_NOT_FOUND)
         d = request.data
         update_data = {}
-        if 'name' in d: update_data['name'] = d['name'].strip()
+        if 'name' in d:
+            if not isinstance(d['name'], str) or not d['name'].strip():
+                return Response({'error': 'Enter a name.'}, status=400)
+            update_data['name'] = d['name'].strip()
         if 'type' in d: update_data['type'] = d['type']
         if 'icon' in d: update_data['icon'] = d['icon']
         if 'color' in d: update_data['color'] = d['color']
         if 'monthlyAvg' in d and d['monthlyAvg'] is not None:
-            update_data['monthlyAvg'] = Decimal(str(d['monthlyAvg']))
+            update_data['monthlyAvg'] = money(d['monthlyAvg'], minimum=0)
 
         source = db.incomesource.update(
             where={'id': pk},

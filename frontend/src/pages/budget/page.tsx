@@ -8,68 +8,45 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Input } from "@/components/ui/input.tsx";
 import { Label } from "@/components/ui/label.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
-import { formatCurrency, type Budget, type Transaction, type Category } from "@/lib/mock-data.ts";
+import { formatCurrency, type Budget, budgetSpent, type Category } from "@/lib/mock-data.ts";
 import { Plus, Pencil, Trash2, AlertTriangle, CheckCircle, TrendingUp, Target } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils.ts";
 import { motion, AnimatePresence } from "motion/react";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
 import apiClient from "@/lib/api-client.ts";
 import { IconOrLogoDisplay } from "@/pages/categories/page.tsx";
 
 type PeriodFilter = "all" | "monthly" | "weekly" | "yearly";
 
-const BUDGET_STORAGE_KEY = "financeos_budgets_v1";
-
-function loadStoredBudgets(): Budget[] {
-  try {
-    const raw = localStorage.getItem(BUDGET_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch (e) {
-    console.warn("Failed to parse stored budgets:", e);
-  }
-  return [];
-}
-
 export default function BudgetPage() {
   const { transactions, categories } = useTransactions();
-  const [budgets, setBudgets] = useState<Budget[]>(loadStoredBudgets);
+  const [budgets, setBudgets] = useState<Budget[]>([]);
   const [editing, setEditing] = useState<Budget | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [deleting, setDeleting] = useState<Budget | null>(null);
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>("all");
 
-  // Keep localStorage in sync with budgets state
-  useEffect(() => {
-    try {
-      localStorage.setItem(BUDGET_STORAGE_KEY, JSON.stringify(budgets));
-    } catch (e) {
-      console.warn("Failed to save budgets to storage:", e);
-    }
-  }, [budgets]);
-
-  // Fetch budgets from Django REST API — overwrites cache with server data
   const fetchBudgets = useCallback(async () => {
     try {
       const res = await apiClient.get("/budgets/");
       if (Array.isArray(res.data)) {
         setBudgets(res.data);
-        localStorage.setItem(BUDGET_STORAGE_KEY, JSON.stringify(res.data));
       }
     } catch (err) {
-      console.warn("[API] Failed to fetch budgets, using cache:", err);
+      toast.error("Could not load budgets. Refresh to retry.");
     }
   }, []);
 
   useEffect(() => {
-    fetchBudgets();
+    const load = async () => {
+      await Promise.all([fetchBudgets()]);
+    };
+    void load();
   }, [fetchBudgets]);
 
   const expenseCategories = useMemo(
-    () => categories.filter((c) => c.type === "expense" || c.type === "transfer" || !c.type || c.type === "all"),
+    () => categories.filter((c) => c.type === "expense" || !c.type || c.type === "all"),
     [categories]
   );
 
@@ -77,55 +54,30 @@ export default function BudgetPage() {
     return categories.find((c) => c.id === id);
   }, [categories]);
 
-  // Compute live spent for each budget from transactions
-  const liveBudgets = useMemo(() => {
-    return budgets.map((b) => {
-      const liveSpent = transactions
-        .filter((t: Transaction) => t.categoryId === b.categoryId && t.type === "expense")
-        .reduce((s: number, t: Transaction) => s + t.amount, 0);
-      return { ...b, spent: liveSpent > 0 ? liveSpent : b.spent };
-    });
-  }, [budgets, transactions]);
+  const liveBudgets = useMemo(() => budgets.map(b => ({
+    ...b, spent: budgetSpent(b, transactions),
+  })), [budgets, transactions]);
 
   const filtered = useMemo(
     () => (periodFilter === "all" ? liveBudgets : liveBudgets.filter((b) => b.period === periodFilter)),
     [liveBudgets, periodFilter]
   );
 
-  const totalBudget = liveBudgets.reduce((s, b) => s + b.limit, 0);
-  const totalSpent = liveBudgets.reduce((s, b) => s + b.spent, 0);
-  const overBudgetCount = liveBudgets.filter((b) => b.spent >= b.limit).length;
+  const totalBudget = filtered.reduce((s, b) => s + b.limit, 0);
+  const totalSpent = filtered.reduce((s, b) => s + b.spent, 0);
+  const overBudgetCount = filtered.filter((b) => b.spent > b.limit).length;
   const overallPct = totalBudget > 0 ? Math.round((totalSpent / totalBudget) * 100) : 0;
 
   const handleSave = async (data: Omit<Budget, "id" | "spent" | "startDate" | "endDate">, existing: Budget | null) => {
-    if (existing) {
-      try {
-        await apiClient.put(`/budgets/${existing.id}/`, data);
-        setBudgets((prev) => prev.map((b) => (b.id === existing.id ? { ...b, ...data } : b)));
-        toast.success("Budget updated!");
-      } catch (err) {
-        console.error("[API] Failed to update budget:", err);
-        toast.error("Could not update budget in the cloud.");
-      }
-    } else {
-      const now = new Date();
-      const startDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
-      const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-      const endDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${lastDay}`;
-      const catSpent = transactions
-        .filter((t: Transaction) => t.categoryId === data.categoryId && t.type === "expense")
-        .reduce((s: number, t: Transaction) => s + t.amount, 0);
-      const newBudget: Budget = { id: "", spent: catSpent, startDate, endDate, ...data };
-
-      try {
-        const res = await apiClient.post("/budgets/", { ...data, startDate, endDate });
-        newBudget.id = res.data.id;
-        setBudgets((prev) => [...prev, newBudget]);
-        toast.success("Budget created!");
-      } catch (err) {
-        console.error("[API] Failed to create budget:", err);
-        toast.error("Could not create budget in the cloud.");
-      }
+    try {
+      if (existing) await apiClient.put(`/budgets/${existing.id}/`, data);
+      else await apiClient.post("/budgets/", data);
+      await fetchBudgets();
+      setShowAdd(false);
+      setEditing(null);
+      toast.success(existing ? "Budget updated" : "Budget created");
+    } catch {
+      toast.error("Check the amount, expense category and overlapping budget dates.");
     }
   };
 
@@ -149,7 +101,7 @@ export default function BudgetPage() {
     { label: "Remaining", value: formatCurrency(Math.max(0, totalBudget - totalSpent)), color: "text-[var(--color-income)]", icon: CheckCircle, bg: "bg-[var(--color-income-bg)]" },
     {
       label: "Over Budget",
-      value: `${overBudgetCount} of ${budgets.length}`,
+      value: `${overBudgetCount} of ${filtered.length}`,
       color: overBudgetCount > 0 ? "text-[var(--color-expense)]" : "text-[var(--color-income)]",
       icon: AlertTriangle,
       bg: overBudgetCount > 0 ? "bg-[var(--color-expense-bg)]" : "bg-[var(--color-income-bg)]",
@@ -161,7 +113,7 @@ export default function BudgetPage() {
       <div className="p-5 md:p-8 max-w-[1200px] mx-auto space-y-6">
         <PageHeader
           title="Budget"
-          subtitle="Set and track your monthly spending limits"
+          subtitle="Set weekly, monthly and yearly spending limits"
           actions={
             <Button onClick={() => setShowAdd(true)} className="gap-2 cursor-pointer">
               <Plus size={16} /> Add Budget
@@ -242,7 +194,7 @@ export default function BudgetPage() {
             {filtered.map((b, i) => {
               const cat = getCat(b.categoryId);
               const pct = b.limit > 0 ? Math.round((b.spent / b.limit) * 100) : 0;
-              const status = pct >= 100 ? "over" : pct >= 80 ? "warning" : "ok";
+              const status = b.spent > b.limit ? "over" : pct >= 80 ? "warning" : "ok";
               return (
                 <motion.div
                   key={b.id}
@@ -263,7 +215,7 @@ export default function BudgetPage() {
                           </span>
                           <div>
                             <p className="font-semibold text-sm">{cat?.name || "Uncategorized"}</p>
-                            <p className="text-xs text-muted-foreground capitalize">{b.period}</p>
+                            <p className="text-xs text-muted-foreground capitalize">{b.period} · {b.startDate} – {b.endDate}</p>
                           </div>
                         </div>
                         <div className="flex items-center gap-0.5">
@@ -419,7 +371,6 @@ function BudgetFormModal({
       return;
     }
     onSave({ ...form, categoryId: catId, limit }, budget);
-    onClose();
   };
 
   return (

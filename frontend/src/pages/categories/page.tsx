@@ -13,7 +13,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils.ts";
 import { motion, AnimatePresence } from "motion/react";
 import { useDebounce } from "@/hooks/use-debounce.ts";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
 
 type TabValue = "categories" | "sources" | "methods";
 
