@@ -12,6 +12,8 @@ def custom_exception_handler(exc, context):
     """
     response = exception_handler(exc, context)
     if response is None:
-        logger.error("Unhandled API exception: %s", type(exc).__name__)
-        return Response({"error": "Server processing error."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        view = context.get("view")
+        view_name = type(view).__name__ if view is not None else "UnknownView"
+        logger.error("Unhandled API exception in %s: %s", view_name, type(exc).__name__, exc_info=True)
+        return Response({"error": "Server processing error. Please try again."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
     return response

@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input.tsx";
 import { Label } from "@/components/ui/label.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select.tsx";
 import { formatCurrency, type Budget, budgetSpent, type Category } from "@/lib/mock-data.ts";
-import { Plus, Pencil, Trash2, AlertTriangle, CheckCircle, TrendingUp, Target } from "lucide-react";
+import { Plus, Pencil, Trash2, AlertTriangle, CheckCircle, TrendingUp, Target, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils.ts";
 import { motion, AnimatePresence } from "motion/react";
@@ -76,8 +76,9 @@ export default function BudgetPage() {
       setShowAdd(false);
       setEditing(null);
       toast.success(existing ? "Budget updated" : "Budget created");
-    } catch {
+    } catch (err) {
       toast.error("Check the amount, expense category and overlapping budget dates.");
+      throw err;
     }
   };
 
@@ -348,7 +349,7 @@ function BudgetFormModal({
 }: {
   budget: Budget | null;
   categories: Category[];
-  onSave: (data: FormData, existing: Budget | null) => void;
+  onSave: (data: FormData, existing: Budget | null) => Promise<void>;
   onClose: () => void;
 }) {
   const defaultCategory = budget?.categoryId || categories[0]?.id || "";
@@ -358,8 +359,10 @@ function BudgetFormModal({
     period: budget?.period ?? "monthly",
   });
   const [limitStr, setLimitStr] = useState(budget ? String(budget.limit) : "5000");
+  const [saving, setSaving] = useState(false);
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (saving) return;
     const catId = form.categoryId || defaultCategory;
     if (!catId) {
       toast.error("Please select a category");
@@ -370,7 +373,14 @@ function BudgetFormModal({
       toast.error("Enter a valid budget limit");
       return;
     }
-    onSave({ ...form, categoryId: catId, limit }, budget);
+    setSaving(true);
+    try {
+      await onSave({ ...form, categoryId: catId, limit }, budget);
+    } catch {
+      // Error toast is shown by parent handler; keep modal open.
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -428,11 +438,18 @@ function BudgetFormModal({
           </div>
         </div>
         <DialogFooter className="gap-2 sm:gap-0">
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={saving} onClick={onClose} className="cursor-pointer">
             Cancel
           </Button>
-          <Button onClick={handleSave} disabled={categories.length === 0}>
-            {budget ? "Save Changes" : "Add Budget"}
+          <Button onClick={handleSave} disabled={saving || categories.length === 0} className="gap-2 cursor-pointer">
+            {saving ? (
+              <>
+                <Loader2 size={14} className="animate-spin" />
+                <span>{budget ? "Saving…" : "Adding…"}</span>
+              </>
+            ) : (
+              budget ? "Save Changes" : "Add Budget"
+            )}
           </Button>
         </DialogFooter>
       </DialogContent>

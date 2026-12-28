@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea.tsx";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import ImageViewerModal from "@/components/image-viewer-modal.tsx";
-import { ArrowRightLeft, Info, ArrowRight, ShieldCheck } from "lucide-react";
+import { ArrowRightLeft, Info, ArrowRight, ShieldCheck, Loader2 } from "lucide-react";
 import { useTransactions } from "@/hooks/use-ledger";
 import { IconOrLogoDisplay } from "@/pages/categories/page.tsx";
 
@@ -428,9 +428,16 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
           </div>
 
           <DialogFooter className="gap-2 sm:gap-0 mt-3">
-            <Button variant="ghost" onClick={onClose} className="text-xs">Cancel</Button>
-            <Button disabled={saving} onClick={handleSave} className="text-xs">
-              {isEdit ? "Update Transaction" : "Save Transaction"}
+            <Button variant="ghost" disabled={saving} onClick={onClose} className="text-xs cursor-pointer">Cancel</Button>
+            <Button disabled={saving} onClick={handleSave} className="text-xs gap-2 cursor-pointer">
+              {saving ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" />
+                  <span>{isEdit ? "Updating…" : "Saving…"}</span>
+                </>
+              ) : (
+                isEdit ? "Update Transaction" : "Save Transaction"
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>

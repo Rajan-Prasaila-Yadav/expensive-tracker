@@ -104,7 +104,7 @@ export function useTransactionStore(userId?: string): TransactionStore {
       const saved: Transaction = { ...data, ...res.data, id: res.data.id };
       generation.current++;
       setTransactions((prev) => [saved, ...prev]);
-      await fetchAllMetadata();
+      void fetchAllMetadata();
       toast.success("Transaction saved!");
       return saved;
     } catch (err) {

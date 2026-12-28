@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input.tsx";
 import { Label } from "@/components/ui/label.tsx";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs.tsx";
 import type { Category, IncomeSource, PaymentMethod } from "@/lib/mock-data.ts";
-import { Plus, Pencil, Trash2, Wallet, TrendingUp, Tag, Search, RotateCw, Upload } from "lucide-react";
+import { Plus, Pencil, Trash2, Wallet, TrendingUp, Tag, Search, RotateCw, Upload, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils.ts";
 import { motion, AnimatePresence } from "motion/react";
@@ -541,17 +541,26 @@ function CategoryFormModal({
   cat, onSave, onClose,
 }: {
   cat: Category | null;
-  onSave: (data: Omit<Category, "id">, existing: Category | null) => void;
+  onSave: (data: Omit<Category, "id">, existing: Category | null) => Promise<void>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(cat?.name ?? "");
   const [icon, setIcon] = useState(cat?.icon ?? "📁");
   const [color, setColor] = useState(cat?.color ?? COLOR_OPTIONS[0]);
+  const [saving, setSaving] = useState(false);
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (saving) return;
     if (!name.trim()) { toast.error("Please enter category name"); return; }
-    onSave({ name: name.trim(), icon, color, type: "expense" }, cat);
-    onClose();
+    setSaving(true);
+    try {
+      await onSave({ name: name.trim(), icon, color, type: "expense" }, cat);
+      onClose();
+    } catch {
+      // Error toast is shown by the store; keep modal open.
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -592,8 +601,17 @@ function CategoryFormModal({
           </div>
         </div>
         <DialogFooter className="gap-2 sm:gap-0">
-          <Button variant="ghost" onClick={onClose} className="text-xs">Cancel</Button>
-          <Button onClick={handleSave} className="text-xs">{cat ? "Save Changes" : "Create Category"}</Button>
+          <Button variant="ghost" disabled={saving} onClick={onClose} className="text-xs cursor-pointer">Cancel</Button>
+          <Button disabled={saving} onClick={handleSave} className="text-xs gap-2 cursor-pointer">
+            {saving ? (
+              <>
+                <Loader2 size={14} className="animate-spin" />
+                <span>{cat ? "Saving…" : "Creating…"}</span>
+              </>
+            ) : (
+              cat ? "Save Changes" : "Create Category"
+            )}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -605,17 +623,26 @@ function IncomeSourceFormModal({
   src, onSave, onClose,
 }: {
   src: IncomeSource | null;
-  onSave: (data: Omit<IncomeSource, "id">, existing: IncomeSource | null) => void;
+  onSave: (data: Omit<IncomeSource, "id">, existing: IncomeSource | null) => Promise<void>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(src?.name ?? "");
   const [icon, setIcon] = useState(src?.icon ?? "💼");
   const [color, setColor] = useState(src?.color ?? COLOR_OPTIONS[0]);
+  const [saving, setSaving] = useState(false);
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (saving) return;
     if (!name.trim()) { toast.error("Please enter income stream name"); return; }
-    onSave({ name: name.trim(), type: "salary", icon, color, monthlyAvg: src?.monthlyAvg || 0 }, src);
-    onClose();
+    setSaving(true);
+    try {
+      await onSave({ name: name.trim(), type: "salary", icon, color, monthlyAvg: src?.monthlyAvg || 0 }, src);
+      onClose();
+    } catch {
+      // Error toast is shown by the store; keep modal open.
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -656,8 +683,17 @@ function IncomeSourceFormModal({
           </div>
         </div>
         <DialogFooter className="gap-2 sm:gap-0">
-          <Button variant="ghost" onClick={onClose} className="text-xs">Cancel</Button>
-          <Button onClick={handleSave} className="text-xs">{src ? "Save Changes" : "Create Income Stream"}</Button>
+          <Button variant="ghost" disabled={saving} onClick={onClose} className="text-xs cursor-pointer">Cancel</Button>
+          <Button disabled={saving} onClick={handleSave} className="text-xs gap-2 cursor-pointer">
+            {saving ? (
+              <>
+                <Loader2 size={14} className="animate-spin" />
+                <span>{src ? "Saving…" : "Creating…"}</span>
+              </>
+            ) : (
+              src ? "Save Changes" : "Create Income Stream"
+            )}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -669,21 +705,30 @@ function PaymentMethodFormModal({
   pm, onSave, onClose,
 }: {
   pm: PaymentMethod | null;
-  onSave: (data: Omit<PaymentMethod, "id">, existing: PaymentMethod | null) => void;
+  onSave: (data: Omit<PaymentMethod, "id">, existing: PaymentMethod | null) => Promise<void>;
   onClose: () => void;
 }) {
   const [name, setName] = useState(pm?.name ?? "");
   const [icon, setIcon] = useState(pm?.icon ?? "💳");
+  const [saving, setSaving] = useState(false);
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (saving) return;
     if (!name.trim()) { toast.error("Please enter account or wallet name"); return; }
-    onSave({
-      name: name.trim(),
-      type: "wallet",
-      icon,
-      balance: pm?.balance ?? 0,
-    }, pm);
-    onClose();
+    setSaving(true);
+    try {
+      await onSave({
+        name: name.trim(),
+        type: "wallet",
+        icon,
+        balance: pm?.balance ?? 0,
+      }, pm);
+      onClose();
+    } catch {
+      // Error toast is shown by the store; keep modal open.
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -706,8 +751,17 @@ function PaymentMethodFormModal({
           <LogoImagePicker currentIcon={icon} onSelectIcon={setIcon} />
         </div>
         <DialogFooter className="gap-2 sm:gap-0">
-          <Button variant="ghost" onClick={onClose} className="text-xs">Cancel</Button>
-          <Button onClick={handleSave} className="text-xs">{pm ? "Save Changes" : "Create Account"}</Button>
+          <Button variant="ghost" disabled={saving} onClick={onClose} className="text-xs cursor-pointer">Cancel</Button>
+          <Button disabled={saving} onClick={handleSave} className="text-xs gap-2 cursor-pointer">
+            {saving ? (
+              <>
+                <Loader2 size={14} className="animate-spin" />
+                <span>{pm ? "Saving…" : "Creating…"}</span>
+              </>
+            ) : (
+              pm ? "Save Changes" : "Create Account"
+            )}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
