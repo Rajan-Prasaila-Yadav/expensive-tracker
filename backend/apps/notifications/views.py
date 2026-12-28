@@ -1,12 +1,10 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
-from rest_framework.permissions import AllowAny
 from utils.prisma_client import get_prisma
 from utils.auth_helper import get_authenticated_user_id
 
 class NotificationListCreateView(APIView):
-    permission_classes = [AllowAny]
 
     def get(self, request):
         db = get_prisma()
@@ -48,7 +46,6 @@ class NotificationListCreateView(APIView):
 
 
 class NotificationDetailView(APIView):
-    permission_classes = [AllowAny]
 
     def put(self, request, pk):
         db = get_prisma()
@@ -73,7 +70,6 @@ class NotificationDetailView(APIView):
 
 
 class NotificationMarkAllReadView(APIView):
-    permission_classes = [AllowAny]
 
     def post(self, request):
         db = get_prisma()
@@ -87,7 +83,6 @@ class NotificationMarkAllReadView(APIView):
 
 
 class NotificationClearAllView(APIView):
-    permission_classes = [AllowAny]
 
     def post(self, request):
         db = get_prisma()

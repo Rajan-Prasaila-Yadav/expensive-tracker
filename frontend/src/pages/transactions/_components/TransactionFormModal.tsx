@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import ImageViewerModal from "@/components/image-viewer-modal.tsx";
 import { ArrowRightLeft, Info, ArrowRight, ShieldCheck } from "lucide-react";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
 import { IconOrLogoDisplay } from "@/pages/categories/page.tsx";
 
 type Props = {
@@ -86,18 +86,19 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
   const handleTypeChange = (v: TransactionType) => {
     setType(v);
     if (v === "transfer") {
-      setCategoryId(allCategories.find((c) => c.type === "transfer")?.id || "cat-15");
+      setCategoryId(allCategories.find((c) => c.type === "transfer")?.id || "");
       if (!title) setTitle("Account Transfer");
     } else if (v === "income") {
-      setCategoryId(allCategories.find((c) => c.type === "income")?.id || "cat-1");
+      setCategoryId(allCategories.find((c) => c.type === "income")?.id || "");
       if (!sourceId) setSourceId(incomeSources[0]?.id || "");
     } else {
-      setCategoryId(allCategories.find((c) => c.type === "expense")?.id || "cat-6");
+      setCategoryId(allCategories.find((c) => c.type === "expense")?.id || "");
       setSourceId("");
     }
   };
 
-  const handleSave = () => {
+  const [saving, setSaving] = useState(false);
+  const handleSave = async () => {
     const defaultTitle =
       type === "transfer"
         ? `Transfer to ${paymentMethods.find((p) => p.id === toPaymentMethodId)?.name || "Account"}`
@@ -121,7 +122,7 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
       tags.push(`to:${toPaymentMethodId}`);
     }
 
-    let effectiveCatId = categoryId;
+    let effectiveCatId: string;
     if (type === "income") {
       effectiveCatId = sourceId || categoryId || incomeSources[0]?.id || allCategories.find((c) => c.type === "income")?.id || "";
     } else if (type === "transfer") {
@@ -146,9 +147,19 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
       tags,
     };
 
-    onSave(data, t ?? null);
-    toast.success(isEdit ? "Transaction updated in database!" : "Transaction saved successfully!");
-    onClose();
+    if (type === "transfer" && (!toPaymentMethodId || !effectiveMethodId || toPaymentMethodId === effectiveMethodId)) {
+      toast.error("Choose different source and destination accounts.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await onSave(data, t ?? null);
+      onClose();
+    } catch {
+      // The store displays the error. Leave the form open for correction.
+    } finally {
+      setSaving(false);
+    }
   };
 
   const cats = allCategories.filter((c) => c.type === type || c.type === "all");
@@ -418,7 +429,7 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
 
           <DialogFooter className="gap-2 sm:gap-0 mt-3">
             <Button variant="ghost" onClick={onClose} className="text-xs">Cancel</Button>
-            <Button onClick={handleSave} className="text-xs">
+            <Button disabled={saving} onClick={handleSave} className="text-xs">
               {isEdit ? "Update Transaction" : "Save Transaction"}
             </Button>
           </DialogFooter>

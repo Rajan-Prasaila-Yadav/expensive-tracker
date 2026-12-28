@@ -1,23 +1,19 @@
 import os
+from dotenv import load_dotenv
 from pathlib import Path
 from datetime import timedelta
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Load .env file using pure stdlib (no third-party dependency needed)
-_env_path = os.path.join(BASE_DIR, '.env')
-if os.path.isfile(_env_path):
-    with open(_env_path, encoding='utf-8', errors='ignore') as _f:
-        for _line in _f:
-            _line = _line.strip()
-            if _line and not _line.startswith('#') and '=' in _line:
-                _key, _, _val = _line.partition('=')
-                _key = _key.strip()
-                _val = _val.strip().strip('"').strip("'")
-                if _key and _key not in os.environ:
-                    os.environ[_key] = _val
+
+# An injected deployment value takes precedence over the local file.
+load_dotenv(BASE_DIR / '.env', override=False, interpolate=False, encoding='utf-8-sig')
 
 SECRET_KEY = os.environ['SECRET_KEY']
+if not SECRET_KEY.strip():
+    raise ValueError('SECRET_KEY must be configured')
+if not os.environ.get('DATABASE_URL', '').strip():
+    raise ValueError('Set DATABASE_URL in backend/.env or the server environment.')
 DEBUG = os.getenv('DEBUG', 'False').lower() == 'true'
 
 
@@ -119,7 +115,7 @@ REST_FRAMEWORK = {
         'apps.authentication.jwt_auth.PrismaJWTAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
-        'rest_framework.permissions.AllowAny',
+        'rest_framework.permissions.IsAuthenticated',
     ),
     'DEFAULT_FILTER_BACKENDS': (
         'django_filters.rest_framework.DjangoFilterBackend',
@@ -132,10 +128,9 @@ REST_FRAMEWORK = {
 
 # SimpleJWT Settings
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(days=7),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=90),
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=20),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'ROTATE_REFRESH_TOKENS': True,
-    'BLACKLIST_AFTER_ROTATION': True,
     'SIGNING_KEY': os.getenv('JWT_SECRET_KEY') or SECRET_KEY,
     'AUTH_HEADER_TYPES': ('Bearer',),
 }

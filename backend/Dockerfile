@@ -17,10 +17,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt /app/
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY schema.prisma /app/schema.prisma
 COPY . /app/
 
-RUN python -m prisma generate --schema=/app/schema.prisma
+RUN python -m prisma generate --schema=/app/prisma/schema.prisma
 
 COPY start.sh /app/start.sh
 RUN chmod +x /app/start.sh

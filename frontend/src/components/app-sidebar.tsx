@@ -10,7 +10,7 @@ import { NOTIFICATIONS } from "@/lib/mock-data.ts";
 import { motion } from "motion/react";
 import { useAuth } from "@/hooks/use-auth.ts";
 
-export const NAV_ITEMS = [
+const NAV_ITEMS = [
   { to: "/", icon: LayoutDashboard, label: "Home" },
   { to: "/transactions", icon: ArrowLeftRight, label: "Transactions" },
   { to: "/income", icon: TrendingUp, label: "Income" },
@@ -22,7 +22,7 @@ export const NAV_ITEMS = [
   { to: "/reports", icon: FileText, label: "Reports" },
 ];
 
-export const NAV_BOTTOM = [
+const NAV_BOTTOM = [
   { to: "/profile", icon: User, label: "Profile" },
   { to: "/settings", icon: Settings, label: "Settings" },
   { to: "/audit-logs", icon: Shield, label: "Audit Logs" },
@@ -48,20 +48,20 @@ export default function AppSidebar({ isMobile = false, onNavigate, onOpenInstall
   return (
     <aside
       className={cn(
-        "flex flex-col h-full shrink-0 select-none",
+        "flex flex-col h-full shrink-0 select-none overflow-hidden",
         "bg-[var(--color-sidebar)] border-r border-[var(--color-sidebar-border)]",
         isMobile ? "w-full max-w-[280px]" : cn("hidden md:flex sticky top-0 transition-all duration-300", collapsed ? "w-[68px]" : "w-[224px]")
       )}
     >
       {/* Logo Header */}
-      <div className={cn("flex items-center justify-between px-4 py-4.5 border-b border-[var(--color-sidebar-border)]", collapsed && !isMobile && "justify-center px-2")}>
-        <div className="flex items-center gap-3">
+      <div className={cn("flex items-center justify-between px-3.5 py-3 border-b border-[var(--color-sidebar-border)] shrink-0", collapsed && !isMobile && "justify-center px-2")}>
+        <div className="flex items-center gap-2.5">
           <motion.div
             whileHover={{ scale: 1.08, rotate: 5 }}
             whileTap={{ scale: 0.95 }}
-            className="w-9 h-9 rounded-xl bg-gradient-to-tr from-primary to-blue-500 shadow-md shadow-primary/25 flex items-center justify-center shrink-0"
+            className="w-8 h-8 rounded-xl bg-gradient-to-tr from-primary to-blue-500 shadow-md shadow-primary/25 flex items-center justify-center shrink-0"
           >
-            <Wallet size={17} className="text-white" />
+            <Wallet size={16} className="text-white" />
           </motion.div>
           {(!collapsed || isMobile) && (
             <div>
@@ -83,8 +83,8 @@ export default function AppSidebar({ isMobile = false, onNavigate, onOpenInstall
         )}
       </div>
 
-      {/* Main Nav Items */}
-      <nav className="flex-1 overflow-y-auto py-3 space-y-1 px-2.5 scrollbar-none">
+      {/* Scrollable Navigation (all items together so nothing gets cut off) */}
+      <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-2 px-2 space-y-0.5">
         {NAV_ITEMS.map(({ to, icon: Icon, label }) => (
           <NavLink
             key={to}
@@ -93,8 +93,8 @@ export default function AppSidebar({ isMobile = false, onNavigate, onOpenInstall
             onClick={handleLinkClick}
             className={({ isActive }) =>
               cn(
-                "flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group relative",
-                collapsed && !isMobile && "justify-center px-2",
+                "flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition-all duration-150 group relative",
+                collapsed && !isMobile && "justify-center px-2 py-2",
                 isActive
                   ? "bg-primary/15 text-primary font-semibold shadow-xs border border-primary/20"
                   : "text-[var(--color-sidebar-foreground)] opacity-75 hover:opacity-100 hover:bg-[var(--color-sidebar-accent)] hover:translate-x-0.5"
@@ -104,7 +104,7 @@ export default function AppSidebar({ isMobile = false, onNavigate, onOpenInstall
           >
             {({ isActive }) => (
               <>
-                <Icon size={18} className={cn("shrink-0 transition-transform duration-200 group-hover:scale-110", isActive && "text-primary")} />
+                <Icon size={16} className={cn("shrink-0 transition-transform duration-150 group-hover:scale-110", isActive && "text-primary")} />
                 {(!collapsed || isMobile) && <span className="truncate">{label}</span>}
                 {isActive && (!collapsed || isMobile) && (
                   <motion.span
@@ -117,18 +117,18 @@ export default function AppSidebar({ isMobile = false, onNavigate, onOpenInstall
             )}
           </NavLink>
         ))}
-      </nav>
 
-      {/* Bottom Nav Items */}
-      <div className="border-t border-[var(--color-sidebar-border)] py-3 space-y-1 px-2.5">
+        {/* Divider between primary & account navigation */}
+        <div className="my-2 mx-1 border-t border-[var(--color-sidebar-border)]" />
+
         {/* Notifications */}
         <NavLink
           to="/notifications"
           onClick={handleLinkClick}
           className={({ isActive }) =>
             cn(
-              "flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 relative group",
-              collapsed && !isMobile && "justify-center px-2",
+              "flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition-all duration-150 relative group",
+              collapsed && !isMobile && "justify-center px-2 py-2",
               isActive
                 ? "bg-primary/15 text-primary font-semibold border border-primary/20"
                 : "text-[var(--color-sidebar-foreground)] opacity-75 hover:opacity-100 hover:bg-[var(--color-sidebar-accent)] hover:translate-x-0.5"
@@ -138,10 +138,10 @@ export default function AppSidebar({ isMobile = false, onNavigate, onOpenInstall
         >
           {({ isActive }) => (
             <>
-              <span className="relative">
-                <Bell size={18} className={cn("shrink-0 transition-transform duration-200 group-hover:scale-110", isActive && "text-primary")} />
+              <span className="relative shrink-0">
+                <Bell size={16} className={cn("transition-transform duration-150 group-hover:scale-110", isActive && "text-primary")} />
                 {unread > 0 && (
-                  <span className="absolute -top-1 -right-1 w-4 h-4 bg-[var(--color-expense)] text-white text-[9px] font-bold rounded-full flex items-center justify-center animate-pulse">
+                  <span className="absolute -top-1 -right-1 w-3.5 h-3.5 bg-[var(--color-expense)] text-white text-[8px] font-bold rounded-full flex items-center justify-center animate-pulse">
                     {unread}
                   </span>
                 )}
@@ -158,8 +158,8 @@ export default function AppSidebar({ isMobile = false, onNavigate, onOpenInstall
             onClick={handleLinkClick}
             className={({ isActive }) =>
               cn(
-                "flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group",
-                collapsed && !isMobile && "justify-center px-2",
+                "flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition-all duration-150 group",
+                collapsed && !isMobile && "justify-center px-2 py-2",
                 isActive
                   ? "bg-primary/15 text-primary font-semibold border border-primary/20"
                   : "text-[var(--color-sidebar-foreground)] opacity-75 hover:opacity-100 hover:bg-[var(--color-sidebar-accent)] hover:translate-x-0.5"
@@ -169,34 +169,32 @@ export default function AppSidebar({ isMobile = false, onNavigate, onOpenInstall
           >
             {({ isActive }) => (
               <>
-                <Icon size={18} className={cn("shrink-0 transition-transform duration-200 group-hover:scale-110", isActive && "text-primary")} />
+                <Icon size={16} className={cn("shrink-0 transition-transform duration-150 group-hover:scale-110", isActive && "text-primary")} />
                 {(!collapsed || isMobile) && <span className="truncate">{label}</span>}
               </>
             )}
           </NavLink>
         ))}
 
-        {/* Install PWA Button */}
-        {onOpenInstallModal && (
+        {/* Install PWA Button (mobile drawer only; desktop already has it in the top bar) */}
+        {isMobile && onOpenInstallModal && (
           <button
             onClick={() => {
-              if (isMobile && onNavigate) onNavigate();
+              if (onNavigate) onNavigate();
               onOpenInstallModal();
             }}
-            className={cn(
-              "w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-semibold text-primary bg-primary/10 hover:bg-primary/15 transition-all duration-200 cursor-pointer mt-1 border border-primary/20",
-              collapsed && !isMobile && "justify-center px-2"
-            )}
-            title={collapsed && !isMobile ? "Install App" : undefined}
+            className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-primary bg-primary/10 hover:bg-primary/15 transition-all duration-150 cursor-pointer mt-1.5 border border-primary/20"
           >
-            <Download size={16} className="shrink-0" />
-            {(!collapsed || isMobile) && <span className="truncate">Install Web App</span>}
+            <Download size={15} className="shrink-0" />
+            <span className="truncate">Install Web App</span>
           </button>
         )}
+      </nav>
 
-        {/* User profile & Logout */}
+      {/* Compact Sticky Footer: User profile & Collapse Toggle */}
+      <div className="border-t border-[var(--color-sidebar-border)] py-2 px-2 space-y-1 shrink-0">
         {user && (
-          <div className={cn("flex items-center gap-2 p-2 mt-2 rounded-xl bg-[var(--color-sidebar-accent)]/50 border border-[var(--color-sidebar-border)]", collapsed && !isMobile && "justify-center")}>
+          <div className={cn("flex items-center gap-2 p-1.5 rounded-lg bg-[var(--color-sidebar-accent)]/50 border border-[var(--color-sidebar-border)]", collapsed && !isMobile && "justify-center")}>
             <div className="w-7 h-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center font-bold text-xs shrink-0">
               {user.name ? user.name[0].toUpperCase() : "U"}
             </div>
@@ -223,13 +221,13 @@ export default function AppSidebar({ isMobile = false, onNavigate, onOpenInstall
           <button
             onClick={() => setCollapsed((v) => !v)}
             className={cn(
-              "w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-medium transition-all duration-200 cursor-pointer mt-1",
+              "w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 cursor-pointer",
               "text-[var(--color-sidebar-foreground)] opacity-60 hover:opacity-100 hover:bg-[var(--color-sidebar-accent)]",
               collapsed && "justify-center px-2"
             )}
             title={collapsed ? "Expand" : "Collapse"}
           >
-            {collapsed ? <ChevronRight size={17} /> : <><ChevronLeft size={17} /><span>Collapse sidebar</span></>}
+            {collapsed ? <ChevronRight size={16} /> : <><ChevronLeft size={16} /><span>Collapse sidebar</span></>}
           </button>
         )}
       </div>

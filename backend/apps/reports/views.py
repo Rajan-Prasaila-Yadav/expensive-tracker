@@ -4,12 +4,14 @@ from datetime import datetime
 from django.http import HttpResponse
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
 from utils.prisma_client import get_prisma
 from utils.auth_helper import get_authenticated_user_id
 
+def safe_text(value):
+    return "'" + value if value and value.lstrip().startswith(("=", "+", "-", "@")) else value
+
+
 class ReportExportCSVView(APIView):
-    permission_classes = [AllowAny]
 
     def get(self, request):
         db = get_prisma()
@@ -30,22 +32,23 @@ class ReportExportCSVView(APIView):
         response.write('\ufeff')
 
         writer = csv.writer(response)
-        writer.writerow(['Date', 'Time', 'Title', 'Type', 'Category', 'Payment Method', 'Status', 'Amount', 'Notes'])
+        writer.writerow(['Date', 'Time', 'Title', 'Type', 'Category', 'Payment Method', 'Status', 'Amount', 'Net contribution', 'Notes'])
 
         for t in txs:
             cat_name = t.category.name if t.category else ''
             pm_name = t.paymentMethod.name if t.paymentMethod else ''
-            amt = float(t.amount) if t.type == 'income' else -float(t.amount)
+            amt = t.amount if t.type == 'income' else -t.amount
             writer.writerow([
                 t.date.strftime('%Y-%m-%d'),
                 t.time,
-                t.title,
+                safe_text(t.title),
                 t.type.upper(),
-                cat_name,
-                pm_name,
+                safe_text(cat_name),
+                safe_text(pm_name),
                 t.status.upper(),
                 amt,
-                t.notes or '',
+                amt if t.status == "completed" and t.type in ("income", "expense") else 0,
+                safe_text(t.notes or ''),
             ])
 
         return response

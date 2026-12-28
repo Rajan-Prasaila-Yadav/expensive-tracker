@@ -1,14 +1,14 @@
+from utils.ledger import validate_transaction, day, local_day, midnight
+from rest_framework.exceptions import ValidationError
 from decimal import Decimal
 from datetime import datetime
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
-from rest_framework.permissions import AllowAny
 from utils.prisma_client import get_prisma
 from utils.auth_helper import get_authenticated_user_id
 
 class TransactionListCreateView(APIView):
-    permission_classes = [AllowAny]
 
     def get(self, request):
         db = get_prisma()
@@ -34,14 +34,15 @@ class TransactionListCreateView(APIView):
             where['paymentMethodId'] = method_id
         if status_filter and status_filter != 'all':
             where['status'] = status_filter
-        if date_from and date_to:
-            try:
-                where['date'] = {
-                    'gte': datetime.strptime(date_from, '%Y-%m-%d'),
-                    'lte': datetime.strptime(date_to, '%Y-%m-%d')
-                }
-            except Exception:
-                pass
+        if date_from or date_to:
+            window = {}
+            if date_from:
+                window['gte'] = midnight(date_from)
+            if date_to:
+                window['lte'] = midnight(date_to)
+            if date_from and date_to and day(date_from) > day(date_to):
+                raise ValidationError({'date': 'Invalid date range.'})
+            where['date'] = window
         if search_query:
             where['OR'] = [
                 {'title': {'contains': search_query, 'mode': 'insensitive'}},
@@ -98,38 +99,13 @@ class TransactionListCreateView(APIView):
         if not user_id:
             return Response({"error": "User required"}, status=status.HTTP_401_UNAUTHORIZED)
 
-        d = request.data
-        if not d.get('title') or d.get('amount') is None:
-            return Response({"error": "Title and amount are required."}, status=status.HTTP_400_BAD_REQUEST)
-
-        # 1. Resolve Category / Income Stream
+        d = validate_transaction(db, user_id, request.data.copy())
         cat_id = d.get('categoryId') or d.get('sourceId')
-        category = None
-        if cat_id and cat_id != 'all':
+        tx_type = d.get('type', 'expense')
+        if cat_id:
             category = db.category.find_first(where={'id': cat_id, 'userId': user_id})
-            if not category:
-                # Check incomesource table
-                inc_src = db.incomesource.find_first(where={'id': cat_id, 'userId': user_id})
-                if inc_src:
-                    try:
-                        category = db.category.create(
-                            data={
-                                'id': inc_src.id,
-                                'userId': user_id,
-                                'name': inc_src.name,
-                                'icon': inc_src.icon or '💼',
-                                'color': inc_src.color or '#22c55e',
-                                'type': 'income'
-                            }
-                        )
-                    except Exception:
-                        category = db.category.find_first(where={'id': inc_src.id, 'userId': user_id})
-
-        if not category:
-            tx_type = d.get('type', 'expense')
+        else:
             category = db.category.find_first(where={'userId': user_id, 'type': tx_type})
-            if not category:
-                category = db.category.find_first(where={'userId': user_id})
             if not category:
                 category = db.category.create(data={
                     'userId': user_id,
@@ -142,7 +118,7 @@ class TransactionListCreateView(APIView):
         # 2. Resolve Payment Method
         pm_id = d.get('paymentMethodId')
         pm = None
-        if pm_id and pm_id != 'all':
+        if pm_id:
             pm = db.paymentmethod.find_first(where={'id': pm_id, 'userId': user_id})
         if not pm:
             pm = db.paymentmethod.find_first(where={'userId': user_id})
@@ -155,7 +131,7 @@ class TransactionListCreateView(APIView):
                     'balance': Decimal('0.00')
                 })
 
-        date_val = datetime.strptime(d['date'], '%Y-%m-%d') if d.get('date') else datetime.now()
+        date_val = datetime.strptime(d['date'], '%Y-%m-%d') if d.get('date') else midnight(local_day(request.user))
 
         tx = db.transaction.create(
             data={
@@ -169,7 +145,8 @@ class TransactionListCreateView(APIView):
                 'paymentMethodId': pm.id if pm else None,
                 'notes': d.get('notes', ''),
                 'status': d.get('status', 'completed'),
-                'tags': d.get('tags', []),
+                'tags': d['tags'],
+                'fromMethodId': d['fromMethodId'], 'toMethodId': d['toMethodId'],
             },
             include={'category': True, 'paymentMethod': True}
         )
@@ -190,7 +167,6 @@ class TransactionListCreateView(APIView):
 
 
 class TransactionDetailView(APIView):
-    permission_classes = [AllowAny]
 
     def get(self, request, pk):
         db = get_prisma()
@@ -238,8 +214,8 @@ class TransactionDetailView(APIView):
         existing = db.transaction.find_unique(where={'id': pk})
         if not existing or existing.userId != user_id:
             return Response({"error": "Transaction not found"}, status=status.HTTP_404_NOT_FOUND)
-        d = request.data
-        update_data = {}
+        d = validate_transaction(db, user_id, request.data.copy(), existing)
+        update_data = {'fromMethodId': d['fromMethodId'], 'toMethodId': d['toMethodId']}
         if 'title' in d: update_data['title'] = d['title']
         if 'amount' in d: update_data['amount'] = Decimal(str(d['amount']))
         if 'type' in d: update_data['type'] = d['type']
@@ -248,15 +224,15 @@ class TransactionDetailView(APIView):
         if 'tags' in d: update_data['tags'] = d['tags']
         if 'date' in d: update_data['date'] = datetime.strptime(d['date'], '%Y-%m-%d')
         if 'time' in d: update_data['time'] = d['time']
-        if 'categoryId' in d: update_data['categoryId'] = d['categoryId']
-        if 'paymentMethodId' in d: update_data['paymentMethodId'] = d['paymentMethodId']
+        if 'categoryId' in d: update_data['categoryId'] = d['categoryId'] or None
+        if 'paymentMethodId' in d: update_data['paymentMethodId'] = d['paymentMethodId'] or None
 
-        tx = db.transaction.update(
+        db.transaction.update(
             where={'id': pk},
             data=update_data,
             include={'category': True, 'paymentMethod': True}
         )
-        return Response({'id': tx.id, 'message': 'Transaction updated successfully'})
+        return self.get(request, pk)
 
     def delete(self, request, pk):
         db = get_prisma()
@@ -269,7 +245,6 @@ class TransactionDetailView(APIView):
 
 
 class TransactionDuplicateView(APIView):
-    permission_classes = [AllowAny]
 
     def post(self, request, pk):
         db = get_prisma()
@@ -280,19 +255,21 @@ class TransactionDuplicateView(APIView):
         if not original or original.userId != user_id:
             return Response({"error": "Transaction not found"}, status=status.HTTP_404_NOT_FOUND)
 
+        fields = validate_transaction(db, user_id, {}, original)
         duplicate = db.transaction.create(
             data={
                 'userId': original.userId,
                 'type': original.type,
                 'title': f"{original.title} (Copy)",
                 'amount': original.amount,
-                'date': datetime.now(),
+                'date': midnight(local_day(request.user)),
                 'time': datetime.now().strftime('%H:%M'),
                 'categoryId': original.categoryId,
                 'paymentMethodId': original.paymentMethodId,
                 'notes': original.notes,
                 'status': original.status,
-                'tags': original.tags,
+                'tags': fields['tags'],
+                'fromMethodId': fields['fromMethodId'], 'toMethodId': fields['toMethodId'],
             }
         )
         return Response({'id': duplicate.id, 'message': 'Transaction duplicated successfully'}, status=status.HTTP_201_CREATED)

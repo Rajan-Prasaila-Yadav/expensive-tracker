@@ -43,7 +43,10 @@ export default function NotificationsPage() {
   }, []);
 
   useEffect(() => {
-    fetchNotifications();
+    const load = async () => {
+      await Promise.all([fetchNotifications()]);
+    };
+    void load();
   }, [fetchNotifications]);
 
   const markRead = async (id: string) => {

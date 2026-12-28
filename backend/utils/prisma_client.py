@@ -1,48 +1,30 @@
-from prisma import Prisma
+"""Prisma reads DATABASE_URL from the process or Django's backend/.env."""
 import os
-import sys
-import logging
+from threading import RLock
 
-logger = logging.getLogger(__name__)
+from django.core.exceptions import ImproperlyConfigured
+from prisma import Prisma
 
-_prisma_instance = None
+_client = None
+_lock = RLock()
 
-def fix_database_url():
-    """
-    Ensure DATABASE_URL uses the Supabase Session Pooler (IPv4 compatible)
-    if direct IPv6 Supabase host is configured, preventing connection timeouts
-    on cloud platforms like Railway that only route IPv4.
-    """
-    db_url = os.environ.get("DATABASE_URL", "")
-    if "db.pbfxcabqqaboqejcgjkx.supabase.co" in db_url:
-        fixed_url = "postgresql://postgres.pbfxcabqqaboqejcgjkx:1VgIlffYlMtA1KZR@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
-        os.environ["DATABASE_URL"] = fixed_url
-        return fixed_url
-    return db_url
 
 def get_prisma() -> Prisma:
-    """Returns singleton sync connected Prisma instance."""
-    global _prisma_instance
-    fix_database_url()
-    if _prisma_instance is None:
-        _prisma_instance = Prisma(auto_register=True)
-        if not _prisma_instance.is_connected():
-            try:
-                _prisma_instance.connect()
-            except Exception as e:
-                logger.error(f"Prisma connection error: {e}")
-                raise
-    elif not _prisma_instance.is_connected():
-        try:
-            _prisma_instance.connect()
-        except Exception as e:
-            logger.error(f"Prisma reconnection error: {e}")
-            raise
-    return _prisma_instance
+    global _client
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if not url.startswith(("postgresql://", "postgres://")):
+        raise ImproperlyConfigured("Set DATABASE_URL in backend/.env or the server environment.")
+    with _lock:
+        if _client is None:
+            _client = Prisma(datasource={"url": url}, use_dotenv=False)
+        if not _client.is_connected():
+            _client.connect()
+        return _client
+
 
 def disconnect_prisma():
-    """Cleanly disconnects the singleton Prisma client."""
-    global _prisma_instance
-    if _prisma_instance and _prisma_instance.is_connected():
-        _prisma_instance.disconnect()
-        _prisma_instance = None
+    global _client
+    with _lock:
+        if _client and _client.is_connected():
+            _client.disconnect()
+        _client = None

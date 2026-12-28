@@ -9,7 +9,7 @@ import {
   Hash, ArrowUpRight, ArrowDownLeft
 } from "lucide-react";
 import { format, parseISO } from "date-fns";
-import { useTransactions } from "@/components/providers/transaction-provider.tsx";
+import { useTransactions } from "@/hooks/use-ledger";
 import { IconOrLogoDisplay } from "@/pages/categories/page.tsx";
 
 type Props = {
@@ -44,7 +44,7 @@ export default function TransactionDetailModal({
 
   const prefix = t.type === "income" ? "+" : t.type === "expense" ? "−" : "";
 
-  let formattedDate = t.date;
+  let formattedDate: string;
   try {
     formattedDate = format(parseISO(t.date), "EEEE, d MMMM yyyy");
   } catch {
