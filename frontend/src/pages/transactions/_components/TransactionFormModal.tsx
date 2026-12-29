@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect, useMemo } from "react";
 import type { Transaction, TransactionType } from "@/lib/mock-data.ts";
 import type { NewTransaction } from "@/hooks/use-transactions.ts";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog.tsx";
@@ -23,8 +23,15 @@ type Props = {
 };
 
 export default function TransactionFormModal({ transaction: t, defaultType, onSave, onClose }: Props) {
-  const { categories: allCategories, incomeSources, paymentMethods } = useTransactions();
+  const { categories: allCategories, incomeSources, paymentMethods, metadataLoading, fetchAllMetadata } = useTransactions();
   const isEdit = !!t;
+
+  // Auto-fetch metadata when modal opens if any dropdown list is missing
+  useEffect(() => {
+    if (allCategories.length === 0 || incomeSources.length === 0 || paymentMethods.length === 0) {
+      void fetchAllMetadata();
+    }
+  }, [allCategories.length, incomeSources.length, paymentMethods.length, fetchAllMetadata]);
 
   const [type, setType] = useState<TransactionType>(t?.type ?? defaultType ?? "expense");
   const [title, setTitle] = useState(t?.title ?? "");
@@ -34,13 +41,29 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
   const [categoryId, setCategoryId] = useState(t?.categoryId ?? "");
   const [paymentMethodId, setPaymentMethodId] = useState(t?.paymentMethodId ?? "");
   const [toPaymentMethodId, setToPaymentMethodId] = useState(
-    t?.tags?.find((tag) => tag.startsWith("to:"))?.replace("to:", "") || paymentMethods[1]?.id || ""
+    t?.tags?.find((tag) => tag.startsWith("to:"))?.replace("to:", "") || ""
   );
   const [sourceId, setSourceId] = useState(t?.sourceId ?? "");
   const [notes, setNotes] = useState(t?.notes ?? "");
   const [status, setStatus] = useState<Transaction["status"]>(t?.status ?? "completed");
   const [receiptUrl, setReceiptUrl] = useState<string>("");
   const [showReceiptViewer, setShowReceiptViewer] = useState(false);
+
+  const cats = useMemo(
+    () => allCategories.filter((c) => c.type === type || c.type === "all"),
+    [allCategories, type]
+  );
+
+  // Derived values ensure dropdowns always reflect loaded metadata immediately
+  const selectedCategoryId = categoryId || cats[0]?.id || "";
+  const selectedSourceId = sourceId || incomeSources[0]?.id || "";
+  const selectedPaymentMethodId = paymentMethodId || paymentMethods[0]?.id || "";
+  const selectedToPaymentMethodId =
+    toPaymentMethodId ||
+    paymentMethods.find((m) => m.id !== selectedPaymentMethodId)?.id ||
+    paymentMethods[1]?.id ||
+    paymentMethods[0]?.id ||
+    "";
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -101,9 +124,9 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
   const handleSave = async () => {
     const defaultTitle =
       type === "transfer"
-        ? `Transfer to ${paymentMethods.find((p) => p.id === toPaymentMethodId)?.name || "Account"}`
+        ? `Transfer to ${paymentMethods.find((p) => p.id === selectedToPaymentMethodId)?.name || "Account"}`
         : type === "income"
-        ? `${incomeSources.find((s) => s.id === sourceId)?.name || "Income"}`
+        ? `${incomeSources.find((s) => s.id === selectedSourceId)?.name || "Income"}`
         : "Expense";
 
     const finalTitle = title.trim() || defaultTitle;
@@ -118,20 +141,20 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
     }
 
     const tags: string[] = [];
-    if (type === "transfer" && toPaymentMethodId) {
-      tags.push(`to:${toPaymentMethodId}`);
+    if (type === "transfer" && selectedToPaymentMethodId) {
+      tags.push(`to:${selectedToPaymentMethodId}`);
     }
 
     let effectiveCatId: string;
     if (type === "income") {
-      effectiveCatId = sourceId || categoryId || incomeSources[0]?.id || allCategories.find((c) => c.type === "income")?.id || "";
+      effectiveCatId = selectedSourceId || selectedCategoryId || allCategories.find((c) => c.type === "income")?.id || "";
     } else if (type === "transfer") {
-      effectiveCatId = categoryId || allCategories.find((c) => c.type === "transfer")?.id || "";
+      effectiveCatId = selectedCategoryId || allCategories.find((c) => c.type === "transfer")?.id || "";
     } else {
-      effectiveCatId = categoryId || allCategories.find((c) => c.type === "expense")?.id || "";
+      effectiveCatId = selectedCategoryId || allCategories.find((c) => c.type === "expense")?.id || "";
     }
 
-    const effectiveMethodId = paymentMethodId || paymentMethods[0]?.id || "";
+    const effectiveMethodId = selectedPaymentMethodId;
 
     const data: NewTransaction = {
       type,
@@ -141,13 +164,13 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
       time,
       categoryId: effectiveCatId,
       paymentMethodId: effectiveMethodId,
-      sourceId: type === "income" ? (sourceId || effectiveCatId) : undefined,
+      sourceId: type === "income" ? (selectedSourceId || effectiveCatId) : undefined,
       notes: notes.trim() || undefined,
       status,
       tags,
     };
 
-    if (type === "transfer" && (!toPaymentMethodId || !effectiveMethodId || toPaymentMethodId === effectiveMethodId)) {
+    if (type === "transfer" && (!selectedToPaymentMethodId || !effectiveMethodId || selectedToPaymentMethodId === effectiveMethodId)) {
       toast.error("Choose different source and destination accounts.");
       return;
     }
@@ -161,8 +184,6 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
       setSaving(false);
     }
   };
-
-  const cats = allCategories.filter((c) => c.type === type || c.type === "all");
 
   return (
     <>
@@ -244,34 +265,50 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
             <>
               <div className="space-y-1.5">
                 <Label className="text-xs">Expense Category <span className="text-destructive">*</span></Label>
-                <Select value={categoryId || cats[0]?.id} onValueChange={setCategoryId}>
-                  <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Select category" /></SelectTrigger>
+                <Select value={selectedCategoryId} onValueChange={setCategoryId}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder={metadataLoading ? "Loading categories…" : "Select category"} />
+                  </SelectTrigger>
                   <SelectContent>
-                    {cats.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        <div className="flex items-center gap-2">
-                          <IconOrLogoDisplay icon={c.icon} className="w-4 h-4" />
-                          <span>{c.name}</span>
-                        </div>
-                      </SelectItem>
-                    ))}
+                    {cats.length === 0 ? (
+                      <div className="px-2.5 py-2 text-xs text-muted-foreground">
+                        {metadataLoading ? "Loading categories…" : "No expense categories yet — add one in Categories."}
+                      </div>
+                    ) : (
+                      cats.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          <div className="flex items-center gap-2">
+                            <IconOrLogoDisplay icon={c.icon} className="w-4 h-4" />
+                            <span>{c.name}</span>
+                          </div>
+                        </SelectItem>
+                      ))
+                    )}
                   </SelectContent>
                 </Select>
               </div>
 
               <div className="space-y-1.5">
                 <Label className="text-xs">Payment Method / Paid From <span className="text-destructive">*</span></Label>
-                <Select value={paymentMethodId || paymentMethods[0]?.id} onValueChange={setPaymentMethodId}>
-                  <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Select payment method" /></SelectTrigger>
+                <Select value={selectedPaymentMethodId} onValueChange={setPaymentMethodId}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder={metadataLoading ? "Loading accounts…" : "Select payment method"} />
+                  </SelectTrigger>
                   <SelectContent>
-                    {paymentMethods.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>
-                        <div className="flex items-center gap-2">
-                          <IconOrLogoDisplay icon={m.icon} className="w-4 h-4" />
-                          <span>{m.name}</span>
-                        </div>
-                      </SelectItem>
-                    ))}
+                    {paymentMethods.length === 0 ? (
+                      <div className="px-2.5 py-2 text-xs text-muted-foreground">
+                        {metadataLoading ? "Loading accounts…" : "No payment accounts yet — add one in Categories."}
+                      </div>
+                    ) : (
+                      paymentMethods.map((m) => (
+                        <SelectItem key={m.id} value={m.id}>
+                          <div className="flex items-center gap-2">
+                            <IconOrLogoDisplay icon={m.icon} className="w-4 h-4" />
+                            <span>{m.name}</span>
+                          </div>
+                        </SelectItem>
+                      ))
+                    )}
                   </SelectContent>
                 </Select>
               </div>
@@ -283,34 +320,50 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
             <>
               <div className="space-y-1.5">
                 <Label className="text-xs">Source of Income <span className="text-destructive">*</span></Label>
-                <Select value={sourceId || incomeSources[0]?.id} onValueChange={setSourceId}>
-                  <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Select income source" /></SelectTrigger>
+                <Select value={selectedSourceId} onValueChange={setSourceId}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder={metadataLoading ? "Loading income sources…" : "Select income source"} />
+                  </SelectTrigger>
                   <SelectContent>
-                    {incomeSources.map((s) => (
-                      <SelectItem key={s.id} value={s.id}>
-                        <div className="flex items-center gap-2">
-                          <IconOrLogoDisplay icon={s.icon} className="w-4 h-4" />
-                          <span>{s.name}</span>
-                        </div>
-                      </SelectItem>
-                    ))}
+                    {incomeSources.length === 0 ? (
+                      <div className="px-2.5 py-2 text-xs text-muted-foreground">
+                        {metadataLoading ? "Loading income sources…" : "No income streams yet — add one in Categories."}
+                      </div>
+                    ) : (
+                      incomeSources.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          <div className="flex items-center gap-2">
+                            <IconOrLogoDisplay icon={s.icon} className="w-4 h-4" />
+                            <span>{s.name}</span>
+                          </div>
+                        </SelectItem>
+                      ))
+                    )}
                   </SelectContent>
                 </Select>
               </div>
 
               <div className="space-y-1.5">
                 <Label className="text-xs">Deposited In / Saved in Account <span className="text-destructive">*</span></Label>
-                <Select value={paymentMethodId || paymentMethods[0]?.id} onValueChange={setPaymentMethodId}>
-                  <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="Select deposit account" /></SelectTrigger>
+                <Select value={selectedPaymentMethodId} onValueChange={setPaymentMethodId}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder={metadataLoading ? "Loading accounts…" : "Select deposit account"} />
+                  </SelectTrigger>
                   <SelectContent>
-                    {paymentMethods.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>
-                        <div className="flex items-center gap-2">
-                          <IconOrLogoDisplay icon={m.icon} className="w-4 h-4" />
-                          <span>{m.name}</span>
-                        </div>
-                      </SelectItem>
-                    ))}
+                    {paymentMethods.length === 0 ? (
+                      <div className="px-2.5 py-2 text-xs text-muted-foreground">
+                        {metadataLoading ? "Loading accounts…" : "No payment accounts yet — add one in Categories."}
+                      </div>
+                    ) : (
+                      paymentMethods.map((m) => (
+                        <SelectItem key={m.id} value={m.id}>
+                          <div className="flex items-center gap-2">
+                            <IconOrLogoDisplay icon={m.icon} className="w-4 h-4" />
+                            <span>{m.name}</span>
+                          </div>
+                        </SelectItem>
+                      ))
+                    )}
                   </SelectContent>
                 </Select>
               </div>
@@ -322,34 +375,50 @@ export default function TransactionFormModal({ transaction: t, defaultType, onSa
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs">From Source Account <span className="text-destructive">*</span></Label>
-                <Select value={paymentMethodId || paymentMethods[0]?.id} onValueChange={setPaymentMethodId}>
-                  <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="From account" /></SelectTrigger>
+                <Select value={selectedPaymentMethodId} onValueChange={setPaymentMethodId}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder={metadataLoading ? "Loading…" : "From account"} />
+                  </SelectTrigger>
                   <SelectContent>
-                    {paymentMethods.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>
-                        <div className="flex items-center gap-2">
-                          <IconOrLogoDisplay icon={m.icon} className="w-4 h-4" />
-                          <span>{m.name}</span>
-                        </div>
-                      </SelectItem>
-                    ))}
+                    {paymentMethods.length === 0 ? (
+                      <div className="px-2.5 py-2 text-xs text-muted-foreground">
+                        {metadataLoading ? "Loading accounts…" : "No payment accounts yet."}
+                      </div>
+                    ) : (
+                      paymentMethods.map((m) => (
+                        <SelectItem key={m.id} value={m.id}>
+                          <div className="flex items-center gap-2">
+                            <IconOrLogoDisplay icon={m.icon} className="w-4 h-4" />
+                            <span>{m.name}</span>
+                          </div>
+                        </SelectItem>
+                      ))
+                    )}
                   </SelectContent>
                 </Select>
               </div>
 
               <div className="space-y-1.5">
                 <Label className="text-xs">To Destination Account <span className="text-destructive">*</span></Label>
-                <Select value={toPaymentMethodId || paymentMethods[1]?.id} onValueChange={setToPaymentMethodId}>
-                  <SelectTrigger className="h-9 text-xs"><SelectValue placeholder="To account" /></SelectTrigger>
+                <Select value={selectedToPaymentMethodId} onValueChange={setToPaymentMethodId}>
+                  <SelectTrigger className="h-9 text-xs">
+                    <SelectValue placeholder={metadataLoading ? "Loading…" : "To account"} />
+                  </SelectTrigger>
                   <SelectContent>
-                    {paymentMethods.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>
-                        <div className="flex items-center gap-2">
-                          <IconOrLogoDisplay icon={m.icon} className="w-4 h-4" />
-                          <span>{m.name}</span>
-                        </div>
-                      </SelectItem>
-                    ))}
+                    {paymentMethods.length === 0 ? (
+                      <div className="px-2.5 py-2 text-xs text-muted-foreground">
+                        {metadataLoading ? "Loading accounts…" : "No payment accounts yet."}
+                      </div>
+                    ) : (
+                      paymentMethods.map((m) => (
+                        <SelectItem key={m.id} value={m.id}>
+                          <div className="flex items-center gap-2">
+                            <IconOrLogoDisplay icon={m.icon} className="w-4 h-4" />
+                            <span>{m.name}</span>
+                          </div>
+                        </SelectItem>
+                      ))
+                    )}
                   </SelectContent>
                 </Select>
               </div>

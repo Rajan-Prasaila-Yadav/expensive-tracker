@@ -59,6 +59,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isLoading, setIsLoading] = useState(false);
   const googleSyncInFlightRef = useRef<Promise<UserProfile> | null>(null);
   const lastSyncedTokenRef = useRef<string | null>(null);
+  const signingOutRef = useRef(false);
 
   const syncGoogleSessionWithBackend = useCallback(async (currentSession: Session) => {
     const accessToken = currentSession.access_token;
@@ -205,20 +206,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
+    if (signingOutRef.current) return;
+    signingOutRef.current = true;
     try {
-      await apiClient.post("/auth/sessions/", { action: "logout" });
-    } catch {
-      toast.warning("Signed out locally. Server revocation could not be confirmed.");
+      const hadToken = Boolean(sessionStorage.getItem("access_token"));
+      if (hadToken) {
+        try {
+          await apiClient.post("/auth/sessions/", { action: "logout" });
+        } catch {
+          // Local session will still be cleared below; avoid noisy duplicate warnings.
+        }
+      }
+      try {
+        await supabase.auth.signOut();
+      } catch {}
+      lastSyncedTokenRef.current = null;
+      clearSession();
+      setUser(null);
+      setSupabaseUser(null);
+      setSession(null);
+      toast.success("Signed out successfully.", { id: "auth-sign-out" });
+    } finally {
+      signingOutRef.current = false;
     }
-    try {
-      await supabase.auth.signOut();
-    } catch {}
-    lastSyncedTokenRef.current = null;
-    clearSession();
-    setUser(null);
-    setSupabaseUser(null);
-    setSession(null);
-    toast.success("Signed out successfully.");
   };
 
   const updateUser = useCallback((updated: Partial<UserProfile>) => {
